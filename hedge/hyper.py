@@ -147,7 +147,7 @@ class AccountStreams:
     """Pair two complete allDexsClearinghouseState frames from one connection."""
 
     def __init__(self, config, dexes):
-        self.users = (config.source, config.hedge)
+        self.users = (*config.sources, config.hedge)
         self.dexes = tuple(dexes)
         self.frames = {}
         self.changed = threading.Condition()
@@ -179,22 +179,23 @@ class AccountStreams:
 
     def pairs(self, dexes, timeout=12):
         deadline = time.monotonic() + timeout
-        reason = "нет полных снимков обоих счетов"
+        reason = "нет полных снимков всех счетов"
         with self.changed:
             while True:
-                if len(self.frames) == 2:
-                    a, b = (self.frames[u] for u in self.users)
+                if len(self.frames) == len(self.users):
+                    frames = [self.frames[u] for u in self.users]
                     now = now_ms()
                     try:
                         for d in dexes:
-                            fresh(a[d].time, now)
-                            fresh(b[d].time, now)
-                            if abs(a[d].time - b[d].time) > 2000:
+                            stamps = [frame[d].time for frame in frames]
+                            for stamp in stamps:
+                                fresh(stamp, now)
+                            if max(stamps) - min(stamps) > 2000:
                                 raise StaleSnapshot("Разница времени снимков A и B больше 2 секунд")
                     except StaleSnapshot as exc:
                         reason = str(exc)
                     else:
-                        return {d: (a[d], b[d]) for d in dexes}
+                        return {d: tuple(frame[d] for frame in frames) for d in dexes}
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise Unsafe(f"Нет свежих данных WebSocket · {reason}. Проверь подключение")
@@ -242,7 +243,8 @@ class Gateway:
 
     def prepare(self):
         cfg = self.config
-        self.check_account(cfg.source, "A · SOURCE_ADDRESS")
+        for i, user in enumerate(cfg.sources, 1):
+            self.check_account(user, f"A{i} · SOURCE_ADDRESS" if cfg.additional_sources else "A · SOURCE_ADDRESS")
         self.hedge_role = self.check_account(cfg.hedge, "B · HEDGE_ADDRESS")
         metas = self.info("allPerpMetas")
         self.markets = read_markets(metas, cfg.coins)
@@ -250,7 +252,7 @@ class Gateway:
         self.base_meta = metas[0]
         self.metas = metas
         # Eight workers can read four DEX pairs in a single REST batch.
-        if len(self.dexes) > 4:
+        if len(self.dexes) > 4 or cfg.additional_sources:
             self.streams = AccountStreams(cfg, self.dexes)
             log.info("Общие снимки A и B по WebSocket · площадок %d", len(self.dexes))
         self.contracts = {m["name"]: m for meta in metas for m in meta["universe"]
@@ -262,7 +264,7 @@ class Gateway:
         except (ValueError, TypeError):
             raise Unsafe("Неверный формат ключа API-кошелька") from None
         cfg = self.config
-        if signer.address.lower() in (cfg.hedge, cfg.source):
+        if signer.address.lower() in (cfg.hedge, *cfg.sources):
             raise Unsafe("Основные ключи запрещены. Используй отдельный API-кошелёк")
         role = self.info("userRole", user=signer.address)
         owner, vault = signing_route(cfg.hedge, self.hedge_role, role)
@@ -305,18 +307,18 @@ class Gateway:
     def pairs(self, dexes):
         # Fills usually wake only one DEX. Get a new read immediately instead
         # of waiting for the next full-account frame.
-        if self.streams and len(dexes) > 4:
+        if self.streams and (len(dexes) > 4 or self.config.additional_sources):
             self.listen()  # check mode also needs both complete frames
             return self.streams.pairs(dexes)
         return self.rest_pairs(dexes)
 
     def rest_pairs(self, dexes):
         jobs = {
-            dex: (self.pool.submit(self.state, self.config.source, dex),
-                  self.pool.submit(self.state, self.config.hedge, dex))
+            dex: tuple(self.pool.submit(self.state, user, dex)
+                       for user in (*self.config.sources, self.config.hedge))
             for dex in dexes
         }
-        return {dex: (a.result(), b.result()) for dex, (a, b) in jobs.items()}
+        return {dex: tuple(job.result() for job in batch) for dex, batch in jobs.items()}
 
     def read_leverage(self, user, coin):
         """Also works for a flat account, absent from assetPositions."""
@@ -435,7 +437,7 @@ class Gateway:
     def _listen(self):
         url = self.url.replace("https://", "wss://") + "/ws"
         tls = ssl.create_default_context(cafile=certifi.where())
-        users = (self.config.source, self.config.hedge)
+        users = (*self.config.sources, self.config.hedge)
         backoff = 1
         while not self.stop.is_set():
             try:

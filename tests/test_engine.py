@@ -23,7 +23,7 @@ class FakeGateway:
     dexes = ["", "xyz"]
 
     def __init__(self, start=0, old=0):
-        self.config = Config("pump", "hedge", "testnet", ())
+        self.config = Config("pump", "hedge", "testnet", (), margin_mode="mirror")
         self.initial = (state(SOL=start), state(SOL=old))
         self.events = Queue()
         self.sent = []

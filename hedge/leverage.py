@@ -17,7 +17,7 @@ class MarginSync:
         self._last_line = {}
         self._requests = {}
 
-    def _display_setting(self, user, coin, position):
+    def display_setting(self, user, coin, position):
         # Never use this cache for trading decisions. Open positions carry
         # current settings in clearinghouseState, even without a new fill.
         key = (user, coin)
@@ -39,8 +39,9 @@ class MarginSync:
     def display(self, coin, source, hedge, virtual_size):
         if self.live:
             return
-        a = self._display_setting(self.api.config.source, coin, source)
-        b = self._display_setting(self.api.config.hedge, coin, hedge)
+        a = ("сумма новых" if self.api.config.additional_sources else
+             self.display_setting(self.api.config.source, coin, source))
+        b = self.display_setting(self.api.config.hedge, coin, hedge)
         message = (f"A {fmt(source.size)} · {a or 'нет данных'}   |   "
                    f"B факт {fmt(hedge.size)} · {b or 'нет данных'}")
         if virtual_size or hedge.size:
@@ -52,6 +53,13 @@ class MarginSync:
 
     def forget_virtual(self, coin):
         self.virtual.pop(coin, None)
+
+    def cross_target(self, coin, actual):
+        if not isinstance(actual, Leverage):
+            raise Unsafe("Неизвестно текущее плечо B")
+        target = Leverage("cross", actual.value)
+        self.check_target(coin, target)
+        return target
 
     def check_target(self, coin, target):
         if target is None:
@@ -73,11 +81,11 @@ class MarginSync:
                 log.info("%s · на B подтверждено %s", coin, target)
             return True
         if now < deadline:
-            raise Unsafe(f"Ожидание сверки настроек · A {target} · B {actual}")
+            raise Unsafe(f"Ожидание сверки настроек · цель {target} · B {actual}")
 
         # Retain the guard on timeouts: the write might have reached the venue.
         self._requests[coin] = (target, now + 6)
-        log.info("%s · A %s · B %s → %s · запрос на биржу", coin, target, actual, target)
+        log.info("%s · цель %s · B %s → %s · запрос на биржу", coin, target, actual, target)
         try:
             self.api.set_leverage(coin, target)
         except Unsafe:

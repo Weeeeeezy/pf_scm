@@ -11,7 +11,7 @@ SETTINGS = ROOT / "settings.toml"
 ENV_FILE = ROOT / ".env"
 TEMPLATE = ROOT / ".env.example"
 # MAX_TOTAL_USD remains readable in legacy .env files but is ignored.
-FIELDS = {"MODE", "NETWORK", "SOURCE_ADDRESS", "HEDGE_ADDRESS", "COINS", "MAX_TOTAL_USD", "HL_API_PRIVATE_KEY"}
+FIELDS = {"MODE", "HEDGE_MARGIN_MODE", "NETWORK", "SOURCE_ADDRESS", "HEDGE_ADDRESS", "COINS", "MAX_TOTAL_USD", "HL_API_PRIVATE_KEY"}
 MODES = ("demo", "check", "watch", "live")
 
 
@@ -28,13 +28,25 @@ class Config:
     network: str
     coins: tuple[str, ...]
 
+    additional_sources: tuple[str, ...] = ()
+    margin_mode: str = "cross"
+
+    @property
+    def sources(self):
+        return (self.source, *self.additional_sources)
+
     @classmethod
     def parse(cls, data):
         # Accept configs saved by older releases, ignoring retired fields.
-        if set(data) - {"slippage_bps", "max_total_usd"} != set(cls.__annotations__):
+        if set(data) - {"slippage_bps", "max_total_usd"} != {"source", "hedge", "network", "coins"}:
             raise Unsafe("Проверь поля settings.toml по образцу settings.example.toml")
-        source, hedge = address(data["source"]), address(data["hedge"])
-        if source == hedge:
+        if not isinstance(data["source"], str):
+            raise Unsafe("Проверь SOURCE_ADDRESS")
+        sources = tuple(address(item.strip()) for item in data["source"].split(","))
+        if len(sources) > 9 or len(set(sources)) != len(sources):
+            raise Unsafe("Укажи от 1 до 9 уникальных адресов A")
+        hedge = address(data["hedge"])
+        if hedge in sources:
             raise Unsafe("Источник и счёт хеджа должны быть разными")
         network = data["network"]
         if network not in ("mainnet", "testnet"):
@@ -42,7 +54,7 @@ class Config:
         coins = data["coins"]
         if not isinstance(coins, list) or not all(isinstance(s, str) and s and s.isprintable() for s in coins):
             raise Unsafe("Заполни список тикеров или оставь [] для всех рынков")
-        return cls(source, hedge, network, tuple(coins))
+        return cls(sources[0], hedge, network, tuple(coins), sources[1:])
 
 
 def read_env():
@@ -82,12 +94,18 @@ def default_mode():
 
 def env_config(values):
     try:
-        return Config.parse({
+        cfg = Config.parse({
             "network": values["NETWORK"].lower(),
             "source": values["SOURCE_ADDRESS"],
             "hedge": values["HEDGE_ADDRESS"],
             "coins": values.get("COINS", "").replace(",", " ").split(),
         })
+        mode = values.get("HEDGE_MARGIN_MODE", "cross").lower()
+        if mode == "cross":
+            return cfg
+        if mode == "mirror" and not cfg.additional_sources:
+            return Config(cfg.source, cfg.hedge, cfg.network, cfg.coins, margin_mode=mode)
+        raise Unsafe("HEDGE_MARGIN_MODE должен быть cross. mirror доступен только для одного A")
     except KeyError as error:
         raise Unsafe(f"В .env отсутствует поле {error.args[0]}") from None
 
@@ -125,7 +143,7 @@ def setup():
     text = TEMPLATE.read_text(encoding="utf-8")
     if SETTINGS.exists():
         cfg = load_config()
-        fields = {"NETWORK": cfg.network, "SOURCE_ADDRESS": cfg.source,
+        fields = {"NETWORK": cfg.network, "SOURCE_ADDRESS": ",".join(cfg.sources),
                   "HEDGE_ADDRESS": cfg.hedge, "COINS": ",".join(cfg.coins)}
         if any(re.search(r"""[\s#,'"]""", coin) for coin in cfg.coins):
             raise Unsafe("Проверь список контрактов перед переносом в .env")

@@ -77,10 +77,15 @@ def execute(mode):
     cfg = load_config()
     live = mode == "live"
     api = Gateway(cfg)
+    sources = "\n".join(f"A{i} · источник  {user}" for i, user in enumerate(cfg.sources, 1))
+    triggers = ("TP/SL на B не копируются · выход по изменению суммарной позиции A"
+                if cfg.additional_sources else "Зеркала TP/SL · SL на A → TP на B, TP на A → SL на B")
+    margin = ("B · Cross с собственным плечом B · открытый Isolated блокирует новый вход"
+              if cfg.margin_mode == "cross" else "B · синхронизация с A без сторонней позиции")
     print(f"Сеть {cfg.network} · {'ТОРГОВЛЯ' if live else 'БЕЗ ОРДЕРОВ'}\n"
-          f"A · источник  {cfg.source}\nB · хедж      {cfg.hedge}\n"
+          f"{sources}\nB · хедж      {cfg.hedge}\n"
           f"Контракты  {', '.join(cfg.coins) or 'все активные perps при старте'}\n"
-          "Зеркала TP/SL · SL на A → TP на B, TP на A → SL на B · по цене триггера\n"
+          f"{margin}\n{triggers}\n"
           "Хедж полного объёма · без потолка в USD и процентного лимита проскальзывания",
           flush=True)
     try:
@@ -93,24 +98,26 @@ def execute(mode):
                       flush=True)
             if mode == "check":
                 engine.start()
-                fills = api.info("userFills", user=cfg.source)
-                recent = sorted((f for f in fills if f["coin"] in api.markets),
-                                key=lambda x: x["time"], reverse=True)[:3]
-                if recent:
-                    print("Сверь последние исполнения с историей счёта A (местное время)")
-                    for fill in recent:
-                        date = datetime.fromtimestamp(fill["time"] / 1000)
-                        print(f'{date:%d.%m %H:%M:%S}  {fill["coin"]}  {fill["dir"]}  {fill["sz"]} @ {fill["px"]}')
-                else:
-                    print("В выборке нет исполнений по выбранным контрактам. Проверь адрес источника.")
-                print("Оба счёта доступны для чтения. Заявки не отправлялись.")
+                for index, user in enumerate(cfg.sources, 1):
+                    print(f"A{index} · {user}")
+                    fills = api.info("userFills", user=user)
+                    recent = sorted((f for f in fills if f["coin"] in api.markets),
+                                    key=lambda x: x["time"], reverse=True)[:3]
+                    if recent:
+                        print("Сверь последние исполнения с историей счёта A (местное время)")
+                        for fill in recent:
+                            date = datetime.fromtimestamp(fill["time"] / 1000)
+                            print(f'{date:%d.%m %H:%M:%S}  {fill["coin"]}  {fill["dir"]}  {fill["sz"]} @ {fill["px"]}')
+                    else:
+                        print("В выборке нет исполнений по выбранным контрактам. Проверь адрес источника.")
+                print("Все счета доступны для чтения. Заявки не отправлялись.")
                 return
             if live:
                 if not sys.stdin.isatty():
                     raise Unsafe("Для live нужен локальный терминал с подтверждением")
                 print("Бот пропустит старые позиции A. На B копируются только новые входы A и их изменения.\n"
                       "Возможны закрытие и разворот B. При наличии сторонней позиции сохраняется плечо B.\n"
-                      "Остановка программы оставит открытые позиции на бирже. Проверь оба адреса.")
+                      "Остановка программы оставит открытые позиции на бирже. Проверь все адреса.")
                 if input(f"Для отправки ордеров в {cfg.network} введи LIVE > ").strip() != "LIVE":
                     print("Торговля отменена.")
                     return

@@ -9,6 +9,7 @@ from queue import Empty
 
 from .hyper import StaleSnapshot, dex_of, fresh, now_ms
 from .leverage import MarginSync
+from .sources import Sources
 from .mirror import Mirror
 from .logic import ZERO, Order, Position, Track, Unsafe, adjustment, fmt, number, plan
 
@@ -63,6 +64,7 @@ class Engine:
     def __init__(self, gateway, live=False):
         self.api = gateway
         self.cfg = gateway.config
+        self.group = None
         self.live = live
         self.tracks = {}
         self.pending = {}
@@ -100,6 +102,9 @@ class Engine:
         pairs = self.api.pairs(self.api.dexes)
         if pairs.keys() != set(self.api.dexes):
             raise Unsafe("Неполный список площадок на старте")
+        if self.cfg.additional_sources:
+            self.group = Sources(self.cfg.sources, self.api.markets)
+            pairs = {d: self.group.combine(d, frames, initial=True) for d, frames in pairs.items()}
         stamp = now_ms()
         for source, hedge in pairs.values():
             fresh(source.time, stamp)
@@ -117,13 +122,17 @@ class Engine:
                 self.report(coin, f"Стартовая A {fmt(size)} · пропускаю до выхода или разворота")
         self.api.outside_positions = {}
         for dex, (source, hedge) in pairs.items():
+            if self.cfg.margin_mode == "cross":
+                for coin, pos in hedge.positions.items():
+                    if coin in self.api.markets and pos.size and pos.leverage and pos.leverage.mode != "cross":
+                        log.warning("%s · на B открыта Isolated · новые входы заблокированы", coin)
             self.display_settings(dex, source, hedge)
         self.ready = True
         log.info("Начальная сверка завершена. Отслеживаются только новые входы.")
 
     def notification(self, event):
         user, fills, snapshot = event
-        if user not in (self.cfg.source, self.cfg.hedge):
+        if user not in (*self.cfg.sources, self.cfg.hedge):
             return
         side = int(user == self.cfg.hedge)
         for fill in fills:
@@ -139,6 +148,8 @@ class Engine:
             # A complete close and same-side re-entry can happen between polls.
             # Only a confirmed post-start opening fill can release this exclusion.
             track = self.tracks.get(coin)
+            if not side and self.group:
+                self.group.fill(dex, user, coin, stamp, fill)
             if not side and track and track.old_source:
                 start = number(fill["startPosition"])
                 end = start
@@ -230,17 +241,28 @@ class Engine:
         track = self.tracks[coin]
         outside = track.outside
         # Margin settings apply to the whole contract, including the initial lot.
-        sync = not outside and (order is None or not order.reduce_only)
+        cross = self.cfg.margin_mode == "cross"
+        sync = (cross or not outside) and (order is None or not order.reduce_only)
+        if cross and h.size and getattr(h.leverage, "mode", None) != "cross":
+            if (order is None or not order.reduce_only or not track.overlay
+                    or order.change * track.overlay >= 0 or abs(order.change) > abs(track.overlay)):
+                raise Unsafe("На B уже есть позиция без подтверждённого Cross. Проверь режим B")
+        if cross and order is None:
+            return None
         if self.unresolved and ((order and not order.reduce_only) or (sync and s.leverage != h.leverage)):
             raise Unsafe("Неясен результат ордера по " + ", ".join(sorted(self.unresolved))
                          + ". До ручной сверки увеличение и смена плеча отключены")
         if outside and order is None:
             return None
-        if sync:
+        if sync and not cross:
             self.margins.check_target(coin, s.leverage)
         if not self.live:
             if sync:
-                self.margins.align(coin, s.leverage, None)
+                target = s.leverage
+                if cross:
+                    setting = h.leverage if h.size else self.margins.display_setting(self.cfg.hedge, coin, h)
+                    target = self.margins.cross_target(coin, setting)
+                self.margins.align(coin, target, None)
             return order
         if order is None and s.leverage == h.leverage:
             self.margins.align(coin, s.leverage, h.leverage)
@@ -252,19 +274,24 @@ class Engine:
         try:
             if sync and not h.size:
                 actual = self.api.read_leverage(self.cfg.hedge, coin)
-            new_s, new_h = self.api.recheck(coin)
+            frames = self.api.recheck(coin)
         except Unsafe:
             raise
         except Exception as exc:
             raise Unsafe(f"Не удалось сверить позиции и настройки B ({type(exc).__name__})") from None
         self.drain()
+        if self.group:
+            new_s, new_h = self.group.combine(dex, frames, preview=True, after=self.after[dex][0])
+        else:
+            new_s, new_h = frames
         self.validate(dex, new_s, new_h)
         a, b = new_s.get(coin), new_h.get(coin)
         if b.size != h.size:
             track.paused = "Позиция B изменилась во время отправки. Проверь счёт"
             raise Unsafe(track.paused)
         if (a.size != s.size
-                or (sync and a.leverage != s.leverage)):
+                or (cross and b.leverage != h.leverage)
+                or (sync and not cross and a.leverage != s.leverage)):
             self.due[dex] = 0
             raise Unsafe("Позиция или плечо изменились перед отправкой. Пересчитываю")
         if order is not None:
@@ -273,11 +300,12 @@ class Engine:
         if sync:
             if b.size:
                 actual = b.leverage
-            if not self.margins.align(coin, a.leverage, actual):
+            target = self.margins.cross_target(coin, actual) if cross else a.leverage
+            if not self.margins.align(coin, target, actual):
                 # The next cycle must confirm the venue state and get a new
                 # book. A successful updateLeverage response is not a fill.
                 self.due[dex] = 0
-                raise Unsafe(f"Запрошено {a.leverage} на B. Жду подтверждения")
+                raise Unsafe(f"Запрошено {target} на B. Жду подтверждения")
         return order
 
     def update(self, dex, source, hedge):
@@ -296,10 +324,10 @@ class Engine:
                     continue
             if not self.live:
                 if h.size:
-                    self.margins.virtual[coin] = h.leverage or "настройки B"
+                    self.margins.virtual[coin] = h.leverage
                 mark = s.mark or h.mark or self.values.get(coin, ZERO)
                 virtual = h.size + track.overlay
-                h = Position(virtual, abs(virtual) * mark, h.leverage)
+                h = Position(virtual, abs(virtual) * mark, self.margins.virtual.get(coin, h.leverage))
             self.mirror.reconcile_fill(coin, track, h.size)
             if not track.observe(s.size, h.size):
                 if track.paused:
@@ -343,7 +371,7 @@ class Engine:
                                     f"хедж {fmt(track.overlay)} · дельта новых сделок 0")
                     else:
                         self.report(coin, f"A {fmt(s.size)} · {label} {fmt(h.size)} · "
-                                    f"{s.leverage} · дельта 0")
+                                    f"{h.leverage or self.margins.virtual.get(coin)} · дельта 0")
                 else:
                     self.report(coin, f"A закрыта · хедж бота 0 · B {fmt(h.size)}")
                 continue
@@ -384,15 +412,23 @@ class Engine:
         self.drain()
         delayed = []
         checked = {}
-        for dex, (source, hedge) in pairs.items():
+        for dex, frames in pairs.items():
             try:
+                if self.group:
+                    if not frames:
+                        raise StaleSnapshot("Нет снимков счетов")
+                    fresh(frames[-1].time, now_ms(), max(self.after[dex][1], self.last[dex][1]))
+                    source, hedge = self.group.combine(dex, frames, after=self.after[dex][0])
+                else:
+                    source, hedge = frames
                 self.update(dex, source, hedge)
                 checked[dex] = source, hedge
             except StaleSnapshot as exc:
                 # A fill can precede its next account frame. Retry only this DEX.
                 self.due[dex] = 0
                 delayed.append((dex or "core", str(exc)))
-        self.mirror.poll(self, checked)
+        if not self.group:
+            self.mirror.poll(self, checked)
         if delayed:
             log.warning("Жду свежие данные · площадок %d · %s · %s",
                         len(delayed), *delayed[0])
@@ -407,7 +443,8 @@ class Engine:
                 self.drain()
                 now = time.monotonic()
                 due = [d for d in self.due if self.due[d] <= now and now - last_poll.get(d, -1) >= 0.5]
-                self.mirror.include_due(self, due, now, last_poll)
+                if not self.group:
+                    self.mirror.include_due(self, due, now, last_poll)
                 if not due:
                     try:
                         self.notification(self.api.events.get(timeout=0.2))

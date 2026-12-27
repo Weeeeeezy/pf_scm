@@ -16,7 +16,7 @@ from hedge.logic import Leverage, Order, Unsafe
 
 class GatewayTests(unittest.TestCase):
     def setUp(self):
-        self.cfg = Config("0x" + "12" * 20, "0x" + "34" * 20, "testnet", ())
+        self.cfg = Config("0x" + "12" * 20, "0x" + "34" * 20, "testnet", (), margin_mode="mirror")
         self.gateway = Gateway(self.cfg)
         self.addCleanup(self.gateway.close)
         self.agent = Account.create()
