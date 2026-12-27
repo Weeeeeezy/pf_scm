@@ -107,13 +107,13 @@ class SessionTests(unittest.TestCase):
         self.tick("2.02", "-2.02")
         self.assertFalse(self.bot.pending)
 
-    def test_old_source_exits_and_adds_ignored(self):
+    def test_old_source_adds_managed_and_old_exits_ignored(self):
         self.init(source=2)
-        for source in [2, 4, 1, 0]:
-            self.tick(source, 0)
-        self.assertEqual(self.changes(), [])
+        for source, hedge in [(2, 0), (4, 0), (4, -2), (1, -2), (1, 0), (0, 0)]:
+            self.tick(source, hedge)
+        self.assertEqual(self.changes(), [-2, 2])
         self.tick(2, 0)
-        self.assertEqual(self.changes(), [-2])
+        self.assertEqual(self.changes(), [-2, 2, -2])
 
     def test_old_source_reversal_manages_only_new_side(self):
         self.init(source=2)
@@ -175,7 +175,7 @@ class SessionTests(unittest.TestCase):
     def test_old_long_closed_by_fill_then_new_entry_replayed(self):
         self.init(source=10, hedge=-4)
         t = self.bot.since[""]
-        close = dict(coin="SOL", time=t+1, side="A", startPosition="10", sz="10", tid=123)
+        close = dict(coin="SOL", time=t+1, side="A", startPosition="10", sz="10", tid=123, px="60")
         self.bot.notification(("pump", [close, close], False))
         with patch("hedge.engine.now_ms", return_value=t+10):
             def step(a, b):
@@ -203,7 +203,7 @@ class SessionTests(unittest.TestCase):
 
     def test_ignore_old_source_then_hedge_only_new_one(self):
         self.init(3, -3)
-        self.tick(4, -3)
+        self.tick(2, -3)
         self.tick(0, -3)
         self.assertFalse(self.api.sent)
         self.tick(1, -3)
@@ -297,9 +297,9 @@ class SessionTests(unittest.TestCase):
     def test_feed_duplicate_snapshot_and_fresh_open(self):
         self.init(2)
         t = self.bot.since[""]
-        event = dict(coin="SOL", startPosition="0", time=t-10)
+        event = dict(coin="SOL", startPosition="0", time=t-10, side="B", sz="3", px="60", tid=42)
         self.bot.notification(("pump", [event], True))
-        self.tick(3, 0)
+        self.tick(2, 0)
         self.assertFalse(self.api.sent)
         event["time"] = t + 1
         self.bot.notification(("pump", [event, event], False))
@@ -441,7 +441,7 @@ class MarginTests(unittest.TestCase):
         self.assertEqual([o.change for o in self.api.sent], [-1, -2])
 
     def test_ignore_old_source_and_keep_existing_b_settings(self):
-        self.api.initial = state(SOL=1), state()
+        self.api.initial = state(SOL=3), state()
         self.start()
         self.tick(2, 0)
         self.assertFalse(self.api.sent)

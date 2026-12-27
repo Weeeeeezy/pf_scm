@@ -94,3 +94,25 @@ class EnvTests(unittest.TestCase):
             with patch("sys.argv", ["hedge"]):
                 self.assertEqual(main(), 0)
                 execute.assert_called_with("live")
+
+    def test_live_decline_does_not_read_key_or_authorize(self):
+        from hedge.__main__ import execute
+        with (patch("hedge.__main__.Gateway") as gateway,
+              patch("hedge.__main__.session_lock"), patch("hedge.__main__.Engine") as engine,
+              patch("sys.stdin.isatty", return_value=True),
+              patch("builtins.input", return_value="no"), patch("hedge.__main__.agent_key") as key):
+            execute("live")
+            key.assert_not_called()
+            gateway.return_value.authorize.assert_not_called()
+            gateway.return_value.close.assert_called_once()
+            engine.return_value.run.assert_not_called()
+
+    def test_watch_never_reads_key_or_authorizes(self):
+        from hedge.__main__ import execute
+        with (patch("hedge.__main__.Gateway") as gateway,
+              patch("hedge.__main__.Engine") as engine, patch("hedge.__main__.agent_key") as key):
+            execute("watch")
+            key.assert_not_called()
+            gateway.return_value.authorize.assert_not_called()
+            engine.assert_called_once_with(gateway.return_value, live=False)
+            engine.return_value.run.assert_called_once()

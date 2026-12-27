@@ -168,7 +168,7 @@ class Track:
         # reduce-only trigger without trading into the original position.
         return self.overlay if self.outside * self.overlay >= 0 else ZERO
 
-    def observe(self, source: Decimal, hedge: Decimal) -> bool:
+    def observe(self, hedge: Decimal) -> bool:
         if self.paused:
             return False
         if not self.overlay:
@@ -176,8 +176,4 @@ class Track:
         elif hedge != self.expected:
             self.paused = "Второй счёт изменился вне бота. Проверь позицию вручную"
             return False
-        if self.old_source:
-            if self.old_source * source > 0:
-                return False
-            self.old_source = ZERO
         return True

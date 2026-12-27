@@ -129,3 +129,24 @@ class StreamsTests(unittest.TestCase):
             venues[2], venues[3] = venues[3], venues[2]
             with self.assertRaises(Unsafe):
                 self.api.load_builder_markets(self.api.exchange.info)
+
+    def test_one_late_account_frame_does_not_drop_next_fill(self):
+        import json
+        fill = {"coin": "SOL", "time": now_ms(), "tid": 123, "side": "B",
+                "startPosition": "0", "sz": "1", "px": "60"}
+        late = {"channel": "allDexsClearinghouseState", "data": self.frame(self.cfg.source, 5500)}
+        trade = {"channel": "userFills", "data": {"user": self.cfg.source, "fills": [fill]}}
+        packets = iter((late, trade))
+
+        def receive(timeout):
+            packet = next(packets)
+            if packet is trade:
+                self.api.stop.set()
+            return json.dumps(packet)
+
+        with (patch("hedge.hyper.connect") as connect,
+              patch.object(self.api.stop, "wait", side_effect=lambda _: self.api.stop.set())):
+            connect.return_value.__enter__.return_value.recv.side_effect = receive
+            self.api._listen()
+        self.assertEqual(self.api.events.get_nowait(), (self.cfg.source, [fill], False))
+        self.assertFalse(self.streams.frames)

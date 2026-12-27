@@ -93,6 +93,8 @@ def execute(mode):
         with session_lock(cfg) if live else nullcontext():
             api.prepare()
             print(f"Проверено контрактов · {len(api.markets)}", flush=True)
+            if cfg.margin_mode == "cross" and getattr(api, "hot", ()):
+                print("Прямой хедж WS при свежих данных · " + ", ".join(api.hot), flush=True)
             if not live:
                 print("Плечо по контрактам · открытые позиции и " + ", ".join(engine.preview),
                       flush=True)
@@ -115,7 +117,7 @@ def execute(mode):
             if live:
                 if not sys.stdin.isatty():
                     raise Unsafe("Для live нужен локальный терминал с подтверждением")
-                print("Бот пропустит старые позиции A. На B копируются только новые входы A и их изменения.\n"
+                print("Бот пропустит исходный объём A. Новые входы и доборы хеджируются, при выходе сначала уменьшается добор.\n"
                       "Возможны закрытие и разворот B. При наличии сторонней позиции сохраняется плечо B.\n"
                       "Остановка программы оставит открытые позиции на бирже. Проверь все адреса.")
                 if input(f"Для отправки ордеров в {cfg.network} введи LIVE > ").strip() != "LIVE":

@@ -55,13 +55,14 @@ class MultiTests(unittest.TestCase):
     def test_startup_exclusions_are_independent_and_b_is_preserved(self):
         self.start(4, 0, -2)
         self.tick(7, 1, -2)
-        self.tick(2, 1, -3)
+        self.tick(7, 1, -6)
+        self.tick(2, 1, -6)
         self.tick(0, 1, -3)
         self.tick(2, 1, -3)
         self.tick(2, 1, -5)
         self.tick(0, 0, -5)
         self.tick(0, 0, -2)
-        self.assertEqual(self.changes(), [-1, -2, 3])
+        self.assertEqual(self.changes(), [-4, 3, -2, 3])
         self.assertEqual(self.engine.tracks["SOL"].overlay, 0)
         self.api.set_leverage.assert_not_called()
 
@@ -83,7 +84,8 @@ class MultiTests(unittest.TestCase):
         self.start(3, 2)
         self.engine.group.started["", SECOND] -= 10
         self.engine.since[""] -= 10
-        fill = {"coin": "SOL", "time": now_ms(), "startPosition": "0"}
+        fill = {"coin": "SOL", "time": now_ms(), "startPosition": "0",
+                "side": "B", "sz": "1", "px": "60", "tid": 42}
         self.engine.notification((SECOND, [fill, fill], False))
         self.tick(3, 1, 0)
         self.tick(-2, 1, -1)
@@ -122,11 +124,11 @@ class MultiTests(unittest.TestCase):
 
     def test_old_positions_on_both_wallets_do_not_cancel_exclusions(self):
         self.start(2, -2)
-        self.tick(4, -1, 0)
-        self.tick(0, -5, 0)
+        self.tick(4, -4, 0)
         self.assertFalse(self.changes())
-        self.tick(1, -5, 0)
-        self.assertEqual(self.changes(), [-1])
+        self.tick(0, -5, 0)
+        self.tick(1, -5, 3)
+        self.assertEqual(self.changes(), [3, -1])
 
     def test_existing_isolated_overlay_preserves_settings_and_original_lot(self):
         self.start(b="-1.62")

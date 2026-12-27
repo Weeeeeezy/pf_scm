@@ -1,4 +1,4 @@
-"""Serial decision loop. Fills wake it up, only confirmed account states drive orders."""
+"""Serial execution from continuous fills, with account snapshots for reconciliation."""
 
 import logging
 import secrets
@@ -23,15 +23,19 @@ class Pending:
     expires: int
     # None means that the request may have arrived but the reply was lost.
     filled: Decimal | None = None
+    status_errors: int = 0
+    retry_status_at: int = 0
 
     def parse_reply(self, result):
-        if result.get("status") == "err":
-            return str(result["response"])[:180]
+        if result.get("status") == "err" and isinstance(result.get("response"), str):
+            return result["response"][:180]
         if result.get("status") != "ok":
             raise Unsafe("Неизвестный ответ биржи")
         status, = result["response"]["data"]["statuses"]
-        if "error" in status:
-            return str(status["error"])[:180]
+        if not isinstance(status, dict) or len(status) != 1:
+            raise Unsafe("Неоднозначный результат IOC")
+        if isinstance(status.get("error"), str):
+            return status["error"][:180]
         self.set_fill(number(status["filled"]["totalSz"]))
         return None
 
@@ -41,11 +45,13 @@ class Pending:
         self.filled = quantity if self.order.change > 0 else -quantity
 
     def resolve(self, result):
-        if result.get("status") != "order":
+        if not isinstance(result, dict) or result.get("status") != "order":
             raise Unsafe("Биржа не подтвердила статус заявки")
         details = result["order"]
         info = details["order"]
         state = details["status"]
+        if not isinstance(state, str):
+            raise Unsafe("Нет статуса заявки")
         if (info["coin"] != self.order.coin or info["cloid"] != self.cloid
                 or info["side"] != ("B" if self.order.change > 0 else "A")
                 or number(info["origSz"]) != abs(self.order.change)):
@@ -65,9 +71,12 @@ class Engine:
         self.api = gateway
         self.cfg = gateway.config
         self.group = None
+        self.resync = set()
+        self.stream_epoch = {}
         self.live = live
         self.tracks = {}
         self.pending = {}
+        self.deferred = set()
         self.unresolved = set()
         self.margins = MarginSync(gateway, live)
         self.mirror = Mirror(gateway, live)
@@ -81,6 +90,9 @@ class Engine:
         self.fast = {}
         self.waiting = {}
         self.stream_wait = None
+        self.stream_warned = False
+        self.last_fallback = {}
+        self.revisions = {}
         self.stale = set()
         self.after = {}
         self.since = {}
@@ -103,12 +115,17 @@ class Engine:
     def start(self):
         if self.ready:
             raise Unsafe("Повторная инициализация сессии")
-        pairs = self.api.pairs(self.api.dexes)
+        pairs = dict(self.api.pairs(self.api.dexes))
         if pairs.keys() != set(self.api.dexes):
             raise Unsafe("Неполный список площадок на старте")
+        self.ledger = Sources(self.cfg.sources, self.api.markets)
         if self.cfg.additional_sources:
-            self.group = Sources(self.cfg.sources, self.api.markets)
-            pairs = {d: self.group.combine(d, frames, initial=True) for d, frames in pairs.items()}
+            self.group = self.ledger
+        for dex, frames in pairs.items():
+            managed = self.ledger.combine(dex, frames, initial=True)
+            self.stream_epoch[dex] = getattr(self.api, "epoch", 0)
+            if self.group:
+                pairs[dex] = managed
         stamp = now_ms()
         for source, hedge in pairs.values():
             fresh(source.time, stamp)
@@ -116,6 +133,7 @@ class Engine:
             if abs(source.time - hedge.time) > 2000:
                 raise StaleSnapshot("Слишком большая разница во времени между счетами")
         for dex, (source, hedge) in pairs.items():
+            self.revisions[dex] = 0
             self.last[dex] = source.time, hedge.time
             self.since[dex] = source.time
             self.after[dex] = [source.time, hedge.time]
@@ -123,7 +141,7 @@ class Engine:
             for coin in sorted(source.positions.keys() & self.api.markets.keys()):
                 size = source.get(coin).size
                 self.tracks[coin] = Track.at_start(size)
-                self.report(coin, f"Стартовая A {fmt(size)} · пропускаю до выхода или разворота")
+                self.report(coin, f"Стартовая A {fmt(size)} · игнорирую только исходный объём")
         self.api.outside_positions = {}
         for dex, (source, hedge) in pairs.items():
             if self.cfg.margin_mode == "cross":
@@ -132,7 +150,7 @@ class Engine:
                         log.info("%s · сохраняю настройки открытой позиции B · %s", coin, pos.leverage)
             self.display_settings(dex, source, hedge)
         self.ready = True
-        log.info("Начальная сверка завершена. Отслеживаются только новые входы.")
+        log.info("Начальная сверка завершена. Отслеживаются новые входы и доборы.")
 
     def expedite(self, dex, delay=0):
         # Coalesce a burst of fills on one venue into a single account read.
@@ -141,36 +159,45 @@ class Engine:
 
     def notification(self, event):
         user, fills, snapshot = event
-        if user not in (*self.cfg.sources, self.cfg.hedge):
+        if user is not None and user not in (*self.cfg.sources, self.cfg.hedge):
+            return
+        if (user is None or not isinstance(fills, list)
+                or any(not isinstance(f, dict) or not isinstance(f.get("coin"), str)
+                       or not f["coin"] for f in fills)):
+            # A broken batch is indistinguishable from a transport gap.
+            for dex in self.last:
+                self.revisions[dex] += 1
+                self.ledger.invalidate(dex)
+                self.resync.add(dex)
+                if any(dex_of(c) == dex for c in self.tracks):
+                    self.expedite(dex)
             return
         side = int(user == self.cfg.hedge)
         for fill in fills:
             coin = fill["coin"]
             if coin not in self.api.markets:
                 continue
-            dex, stamp = dex_of(coin), fill["time"]
-            if type(stamp) is not int or stamp <= self.since[dex] or stamp > now_ms() + 1000:
-                continue
-            self.after[dex][side] = max(stamp, self.after[dex][side])
-            if stamp > self.last[dex][side] or not snapshot:
+            dex, stamp = dex_of(coin), fill.get("time")
+            if type(stamp) is not int or stamp > now_ms() + 1000:
+                self.revisions[dex] += 1
+                self.ledger.invalidate(dex)
                 self.due[dex] = 0
                 self.expedite(dex)
-            # A complete close and same-side re-entry can happen between polls.
-            # Only a confirmed post-start opening fill can release this exclusion.
-            track = self.tracks.get(coin)
-            if not side and self.group:
-                self.group.fill(dex, user, coin, stamp, fill)
-            if not side and track and track.old_source:
-                start = number(fill["startPosition"])
-                end = start
-                if fill.get("side") in ("A", "B") and "sz" in fill:
-                    end += number(fill["sz"]) * (1 if fill["side"] == "B" else -1)
-                # A close followed by a same-side re-entry may fit in one poll.
-                # Replays only clear the exclusion once. Never add raw fill sizes
-                # to the target: the fresh post-fill position already includes them.
-                if not start or start * end <= 0:
-                    track.old_source = ZERO
-                    self.due[dex] = 0
+                continue
+            if not side and stamp <= self.since[dex]:
+                continue
+            if side and snapshot and stamp <= self.after[dex][1]:
+                continue
+            if not side:
+                if not self.ledger.fill(dex, user, coin, stamp, fill, snapshot):
+                    continue
+            elif stamp > self.last[dex][1] or not snapshot:
+                self.ledger.invalidate(dex)
+            self.revisions[dex] += 1
+            self.after[dex][side] = max(stamp, self.after[dex][side])
+            if stamp > self.last[dex][side] or not snapshot or dex in self.ledger.invalid:
+                self.due[dex] = 0
+                self.expedite(dex)
 
     def drain(self):
         while True:
@@ -178,6 +205,15 @@ class Engine:
                 self.notification(self.api.events.get_nowait())
             except Empty:
                 break
+
+    def revision(self, dex):
+        return self.revisions[dex], getattr(self.api, "epoch", 0)
+
+    def guard_read(self, dex, before):
+        self.drain()
+        if before != self.revision(dex):
+            self.expedite(dex)
+            raise StaleSnapshot("Во время проверки сменился поток или поступило исполнение")
 
     def validate(self, dex, source, hedge):
         for i, state in enumerate((source, hedge)):
@@ -192,10 +228,11 @@ class Engine:
         # Only an explicit no-match rejection is eligible for rapid resubmission.
         no_match = message.startswith("Order could not immediately match against any resting orders")
         delay = min(2 ** min(count, 5), 30)
-        if no_match and count <= 2:
+        rapid = no_match and count <= 2
+        if rapid:
             delay = (0.15, 0.35)[count - 1]
             self.expedite(dex_of(coin), delay)
-        self.next_try[coin] = (order.change, time.monotonic() + delay)
+        self.next_try[coin] = (order.change, time.monotonic() + delay, rapid)
         self.report(coin, f"ХЕДЖ НЕПОЛНЫЙ · отказ биржи · {message}", True)
 
     def confirm(self, coin, hedge, stamp):
@@ -203,10 +240,20 @@ class Engine:
         track = self.tracks[coin]
         if pending.filled is None:
             # A timeout is not a rejection. Never create another order blindly.
-            if stamp < pending.expires + 1000:
+            if stamp < max(pending.expires + 1000, pending.retry_status_at):
                 return
             try:
-                pending.resolve(self.api.status(pending.cloid))
+                response = self.api.status(pending.cloid)
+            except Exception as exc:
+                pending.status_errors += 1
+                if pending.status_errors < 3:
+                    pending.retry_status_at = stamp + 1000 * pending.status_errors
+                    log.warning("%s · нет ответа на проверку ID (%s), повторю только проверку",
+                                coin, type(exc).__name__)
+                    return
+                response = None
+            try:
+                pending.resolve(response)
             except (KeyError, ValueError, TypeError, Unsafe):
                 self.unresolved.add(coin)
                 track.paused = f"Неизвестен результат {pending.cloid}. Проверь счёт вручную"
@@ -254,9 +301,11 @@ class Engine:
 
     def priced_order(self, coin, source, hedge, position):
         # Quote last. A fill arriving during the book request invalidates older states.
+        dex = dex_of(coin)
+        before = self.revision(dex)
         book = self.api.quote(coin)
-        self.drain()
-        self.validate(dex_of(coin), source, hedge)
+        self.guard_read(dex, before)
+        self.validate(dex, source, hedge)
         now = now_ms()
         fresh(book.time, now)
         if now - book.time > 1500:
@@ -302,6 +351,7 @@ class Engine:
         # Flat B has no assetPositions entry. Use a fresh reading, never the
         # display cache. Then verify both sizes, source settings and open orders.
         actual = None
+        before = self.revision(dex)
         try:
             if hasattr(self.api, "trade_check"):
                 frames, actual = self.api.trade_check(coin, sync and not h.size)
@@ -313,11 +363,8 @@ class Engine:
             raise
         except Exception as exc:
             raise Unsafe(f"Не удалось сверить позиции и настройки B ({type(exc).__name__})") from None
-        self.drain()
-        if self.group:
-            new_s, new_h = self.group.combine(dex, frames, preview=True, after=self.after[dex][0])
-        else:
-            new_s, new_h = frames
+        self.guard_read(dex, before)
+        new_s, new_h = self.ledger.combine(dex, frames, preview=True, after=self.after[dex][0])
         self.validate(dex, new_s, new_h)
         a, b = new_s.get(coin), new_h.get(coin)
         if b.size != h.size:
@@ -344,16 +391,27 @@ class Engine:
         if not self.ready:
             raise Unsafe("Сначала нужна начальная сверка")
         self.validate(dex, source, hedge)
+        if not self.group:
+            source, hedge = self.ledger.combine(dex, (source, hedge), after=self.after[dex][0])
         self.last[dex] = source.time, hedge.time
+        # Settle every B response in this frame before computing any new order.
+        # Otherwise an earlier ticker can wait for a later one already confirmed.
+        for coin in tuple(self.pending):
+            if dex_of(coin) == dex:
+                self.confirm(coin, hedge.get(coin), hedge.time)
+        if not self.pending:
+            for blocked in self.deferred - {dex}:
+                self.expedite(blocked)
+            self.deferred.clear()
         just_managed = tuple(self.margins.virtual)
         coins = (source.positions.keys() | self.tracks.keys()) & self.api.markets.keys()
         for coin in sorted(c for c in coins if dex_of(c) == dex):
             track = self.tracks.setdefault(coin, Track.at_start(ZERO))
             s, h = source.get(coin), hedge.get(coin)
+            if not self.group:
+                track.old_source = self.ledger.excluded.get((self.cfg.source, coin), ZERO)
             if coin in self.pending:
-                self.confirm(coin, h, hedge.time)
-                if coin in self.pending:
-                    continue
+                continue
             if not self.live:
                 if h.size:
                     self.margins.virtual.setdefault(coin, h.leverage)
@@ -361,7 +419,7 @@ class Engine:
                 virtual = h.size + track.overlay
                 h = Position(virtual, abs(virtual) * mark, self.margins.virtual.get(coin, h.leverage))
             self.mirror.reconcile_fill(coin, track, h.size)
-            if not track.observe(s.size, h.size):
+            if not track.observe(h.size):
                 if track.paused:
                     self.report(coin, "ПАУЗА · " + track.paused, True)
                 continue
@@ -408,10 +466,13 @@ class Engine:
                     self.report(coin, f"A закрыта · хедж бота 0 · B {fmt(h.size)}")
                 continue
             if coin in self.next_try:
-                previous, until = self.next_try[coin]
+                previous, until, rapid = self.next_try[coin]
                 change = adjustment(s.size, h.size, track.overlay)
-                if previous == change and time.monotonic() < until:
+                remaining = until - time.monotonic()
+                if previous == change and remaining > 0:
                     self.due[dex] = min(self.due[dex], until)
+                    if rapid:
+                        self.expedite(dex, remaining)
                     continue
                 if previous != change:
                     self.failures.pop(coin, None)
@@ -421,10 +482,11 @@ class Engine:
                           f"изменение {fmt(-delta)} · дельта {fmt(delta)}")
             increasing = adjustment(s.size, h.size, track.overlay) * h.size >= 0
             if increasing and self.pending:
+                self.deferred.add(dex)
                 self.report(coin, status + " · жду подтверждения предыдущей заявки", True)
                 continue
             try:
-                self.drain()
+                self.guard_read(dex, self.revision(dex))
                 self.validate(dex, source, hedge)
                 order = self.prepare_action(coin, source, hedge, trade=True, paper_position=h)
             except StaleSnapshot as error:
@@ -448,30 +510,57 @@ class Engine:
         self.due[dex] = 0
         self.stale.add(dex)
 
+    def stream_gap(self, due, error):
+        now = time.monotonic()
+        if self.stream_wait is None:
+            self.stream_wait = now
+        if not self.stream_warned and now - self.stream_wait >= 5:
+            self.stream_warned = True
+            log.warning("Жду WebSocket · %s · проверяю доступность REST", error)
+        for dex in due:
+            self.due[dex] = 0
+        self.drain()
+        # Only one fallback venue at a time, even with hundreds of builder DEXs.
+        if self.fast or not self.api.fast_available() or now - max(self.last_fallback.values(), default=-10) < 1:
+            return
+        active = {dex_of(c) for c, t in self.tracks.items() if t.overlay or c in self.pending}
+        candidates = [d for d in due if now - self.last_fallback.get(d, -10) >=
+                      (2 if not d or d in active else 8)]
+        if candidates:
+            dex = min(candidates, key=lambda d: (d not in active, bool(d), self.last_fallback.get(d, -10)))
+            self.last_fallback[dex] = now
+            self.expedite(dex)
+
     def poll(self, due, *, urgent=False):
+        epoch = getattr(self.api, "epoch", 0)
         if urgent:
             pairs = self.api.rest_pairs(due)
         elif isinstance(self.api, Gateway) and self.api.streams:
             try:
                 pairs = self.api.pairs(due, timeout=0)
             except StaleSnapshot as exc:
-                if self.stream_wait is None:
-                    self.stream_wait = time.monotonic()
-                    log.warning("Жду WebSocket · %s", exc)
-                for dex in due:
-                    self.due[dex] = 0
-                self.drain()
+                self.stream_gap(due, exc)
                 return
-            if self.stream_wait is not None:
+            if self.stream_warned:
                 log.info("WebSocket восстановлен · ожидание %.2f с", time.monotonic() - self.stream_wait)
-                self.stream_wait = None
+            self.stream_wait = None
+            self.stream_warned = False
         else:
             pairs = self.api.pairs(due)
         self.drain()
+        if epoch != getattr(self.api, "epoch", 0):
+            for dex in due:
+                self.due[dex] = 0
+            return
         self.stale.clear()
         checked = {}
         for dex, frames in pairs.items():
             try:
+                if dex in self.resync and not urgent:
+                    if any(frame.positions for frame in frames) or any(dex_of(c) == dex for c in self.tracks):
+                        if not hasattr(self.api, "fast_available") or self.api.fast_available():
+                            self.expedite(dex)
+                            continue
                 if self.group:
                     if not frames:
                         raise StaleSnapshot("Нет снимков счетов")
@@ -480,6 +569,9 @@ class Engine:
                 else:
                     source, hedge = frames
                 self.update(dex, source, hedge)
+                if urgent and epoch == getattr(self.api, "epoch", 0):
+                    self.resync.discard(dex)
+                    self.stream_epoch[dex] = epoch
                 if dex not in self.stale:
                     checked[dex] = source, hedge
                     began = self.waiting.pop(dex, None)
@@ -490,6 +582,62 @@ class Engine:
                 self.wait_for_data(dex, exc)
         if not self.group:
             self.mirror.poll(self, checked)
+
+    def dispatch_fills(self):
+        """Only the serial engine sends. A REST reconciliation is already queued."""
+        pending = sorted(self.ledger.pending)
+        self.ledger.pending.clear()
+        for dex, coin in pending:
+            if (dex in self.resync or dex in self.ledger.invalid or self.pending or self.unresolved
+                    or self.cfg.margin_mode != "cross" or coin in self.next_try
+                    or coin in self.margins._requests or not hasattr(self.api, "ws_inputs")
+                    or any(k[0] == coin for k in self.mirror.orders)):
+                continue
+            try:
+                self.direct_order(dex, coin)
+            except Unsafe as exc:
+                log.debug("%s · нужна обычная сверка · %s", coin, exc)
+
+    def direct_order(self, dex, coin):
+        source, hedge = self.ledger.project(dex, coin, self.after[dex][0])
+        fresh(hedge.time, now_ms(), self.after[dex][1])
+        track = self.tracks.setdefault(coin, Track.at_start(ZERO))
+        s, h = source.get(coin), hedge.get(coin)
+        if track.paused or self.mirror.blocked(coin, s.size, track.overlay):
+            return
+        if not self.live:
+            virtual = h.size + track.overlay
+            h = Position(virtual, abs(virtual) * (s.mark or h.mark),
+                         self.margins.virtual.get(coin, h.leverage))
+        if track.overlay and h.size != track.expected:
+            return
+        if s.size + track.overlay == ZERO:
+            return
+        if not track.overlay:
+            track.expected = h.size
+        if track.outside:
+            self.api.outside_positions[coin] = (track.outside, hedge.time)
+        else:
+            self.api.outside_positions.pop(coin, None)
+        epoch = self.stream_epoch[dex]
+        change = adjustment(s.size, h.size, track.overlay)
+        book, setting = self.api.ws_inputs(coin, epoch, not h.size, change)
+        if not h.size:
+            target = self.margins.cross_target(coin, setting)
+            if self.live and setting != target:
+                return  # Only the reconciled path may change margin mode.
+        order = plan(coin, self.api.markets[coin], s, h, book, track.overlay,
+                     buffer_bps=self.cfg.ioc_buffer_bps)
+        if self.api.streams is not None:
+            self.ledger.check_latest(dex, coin, self.api.streams.latest(dex))
+        if not self.api.events.empty() or self.api.epoch != epoch or not self.api.connected:
+            return
+        if not self.live and not h.size:
+            self.margins.virtual[coin] = target
+        log.info("%s · WS · новые A %s · хедж бота %s · изменение %s",
+                 coin, fmt(s.size), fmt(track.overlay), fmt(order.change))
+        self.submit(order)
+        self.ledger.invalidate(dex)
 
     def fast_due(self, now, last_poll):
         if not self.fast:
@@ -512,6 +660,7 @@ class Engine:
         while True:
             try:
                 self.drain()
+                self.dispatch_fills()
                 now = time.monotonic()
                 due = self.fast_due(now, last_poll)
                 urgent = bool(due)

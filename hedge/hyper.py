@@ -145,7 +145,7 @@ def as_sdk_float(value: Decimal):
 
 
 class AccountStreams:
-    """Pair two complete allDexsClearinghouseState frames from one connection."""
+    """Collect complete account frames from one connection."""
 
     def __init__(self, config, dexes):
         self.users = (*config.sources, config.hedge)
@@ -177,6 +177,13 @@ class AccountStreams:
                 raise StaleSnapshot("Поток вернул более ранний снимок")
             self.frames[user] = frame
             self.changed.notify_all()
+
+    def latest(self, dex):
+        # Do not wait for the next frame on the direct path.
+        with self.changed:
+            if len(self.frames) != len(self.users):
+                raise StaleSnapshot("Неполные снимки счетов")
+            return tuple(self.frames[user][dex] for user in self.users)
 
     def pairs(self, dexes, timeout=12):
         deadline = time.monotonic() + timeout
@@ -217,6 +224,12 @@ class Gateway:
         self.stop = threading.Event()
         self.events = Queue()
         self.thread = None
+        self.market_thread = None
+        self.epoch = 0
+        self.connected = False
+        self.cache_lock = threading.Lock()
+        self.cache = {}
+        self.hot = ()
         self.streams = None
 
     def close(self):
@@ -224,6 +237,8 @@ class Gateway:
         self.pool.shutdown(wait=True, cancel_futures=True)
         if self.thread:
             self.thread.join(timeout=1.5)
+        if self.market_thread:
+            self.market_thread.join(timeout=1.5)
 
     def recent_weight(self, cost=0):
         # Estimate this process's consumption. Other clients on the IP are invisible.
@@ -267,6 +282,9 @@ class Gateway:
         metas = self.info("allPerpMetas")
         self.markets = read_markets(metas, cfg.coins)
         self.dexes = sorted({dex_of(c) for c in self.markets})
+        # Keep subscription traffic bounded when COINS selects hundreds of markets.
+        selected = cfg.coins or ("BTC", "SOL", "ETH", "PUMP")
+        self.hot = tuple(dict.fromkeys(c for c in selected if c in self.markets))[:32]
         self.base_meta = metas[0]
         self.metas = metas
         # Eight workers can read four DEX pairs in a single REST batch.
@@ -401,12 +419,19 @@ class Gateway:
         query = "frontendOpenOrders" if coin in self.outside_positions else "openOrders"
         orders = self.pool.submit(self.info, query, user=self.config.hedge, dex=dex)
         pair = self.rest_pairs([dex])[dex]
-        rows = orders.result()
-        if not isinstance(rows, list) or any(
-                row["coin"] == coin and (coin, row.get("oid")) not in self.mirror_ids
-                and not self.outside_exit(coin, row) for row in rows):
-            raise Unsafe("Проверь активные заявки на втором счёте")
+        self.check_orders(coin, orders.result())
         return pair
+
+    def check_orders(self, coin, rows):
+        if not isinstance(rows, list):
+            raise Unsafe("Не получен список заявок B")
+        for row in rows:
+            if (not isinstance(row, dict) or not isinstance(row.get("coin"), str)
+                    or not row["coin"]):
+                raise Unsafe("Неполные данные об активных заявках B")
+            if (row["coin"] == coin and (coin, row.get("oid")) not in self.mirror_ids
+                    and not self.outside_exit(coin, row)):
+                raise Unsafe("Проверь активные заявки на втором счёте")
 
     def source_triggers(self, dex):
         rows = self.info("frontendOpenOrders", user=self.config.source, dex=dex)
@@ -455,9 +480,107 @@ class Gateway:
     def status(self, cloid):
         return self.info("orderStatus", user=self.config.hedge, oid=cloid)
 
+    def market_frame(self, channel, data):
+        if channel in ("l2Book", "bbo"):
+            key = data["coin"]
+            if channel == "bbo":
+                bid, ask = data["bbo"]
+                data = {"coin": key, "time": data["time"], "levels": [[bid], [ask]]}
+            value = parse_book(data, key)
+        elif channel in ("activeAssetData", "openOrders"):
+            if address(data["user"]) != self.config.hedge:
+                raise Unsafe("Чужой счёт B в подписке")
+            if channel == "activeAssetData":
+                key, value = data["coin"], parse_leverage(data["leverage"])
+            else:
+                key, value = data["dex"], data["orders"]
+                if not isinstance(value, list) or any(
+                        not isinstance(o, dict) or not o.get("coin") or dex_of(o["coin"]) != key
+                        for o in value):
+                    raise Unsafe("Неполный список ордеров B")
+        else:
+            return
+        with self.cache_lock:
+            self.cache[channel, key] = time.monotonic(), value
+
+    def ws_inputs(self, coin, epoch, flat, change):
+        if not self.connected or epoch != self.epoch:
+            raise StaleSnapshot("Сессия WebSocket изменилась")
+        with self.cache_lock:
+            def get(channel, key, ttl):
+                received, data = self.cache.get((channel, key), (0, None))
+                if data is None or time.monotonic() - received > ttl:
+                    raise StaleSnapshot(f"Нет свежих данных {channel}")
+                return data
+            now = now_ms()
+            candidates = []
+            for channel in ("l2Book", "bbo"):
+                try:
+                    view = get(channel, coin, 1.5)
+                    fresh(view.time, now, now - 1500)
+                    levels = view.asks if change > 0 else view.bids
+                    if channel != "bbo" or levels[0][1] >= abs(change):
+                        candidates.append(view)
+                except StaleSnapshot:
+                    continue
+            if not candidates:
+                raise StaleSnapshot("Нет подходящего свежего стакана")
+            book = max(candidates, key=lambda view: view.time)
+            self.check_orders(coin, get("openOrders", dex_of(coin), 5))
+            setting = get("activeAssetData", coin, 5) if flat else None
+            return book, setting
+
+    def _market_feed(self):
+        """Optional quote and B-state socket. Its failures never stop userFills."""
+        url = self.url.replace("https://", "wss://") + "/ws"
+        tls = ssl.create_default_context(cafile=certifi.where())
+        user = self.config.hedge
+        requests = [{"type": "openOrders", "user": user, "dex": d}
+                    for d in sorted({dex_of(c) for c in self.hot})]
+        for coin in self.hot:
+            requests.extend([{"type": "l2Book", "coin": coin}, {"type": "bbo", "coin": coin},
+                             {"type": "activeAssetData", "user": user, "coin": coin}])
+        backoff = 2
+        while not self.stop.is_set():
+            try:
+                with connect(url, ssl=tls, open_timeout=5, close_timeout=1,
+                             ping_interval=20, ping_timeout=10) as ws:
+                    for request in requests:
+                        ws.send(json.dumps({"method": "subscribe", "subscription": request}))
+                    since = time.monotonic()
+                    while not self.stop.is_set():
+                        try:
+                            message = json.loads(ws.recv(timeout=1))
+                        except TimeoutError:
+                            continue
+                        channel = message.get("channel")
+                        if channel == "error":
+                            raise Unsafe("Подписка отклонена")
+                        try:
+                            self.market_frame(channel, message.get("data"))
+                        except (Unsafe, KeyError, TypeError, ValueError):
+                            with self.cache_lock:
+                                for key in list(self.cache):
+                                    if key[0] == channel:
+                                        del self.cache[key]
+                        if time.monotonic() - since > 30:
+                            backoff = 2
+            except Exception as exc:
+                if not self.stop.is_set():
+                    log.warning("WS стакана и настроек B недоступен (%s) · запасной путь REST",
+                                type(exc).__name__)
+            finally:
+                with self.cache_lock:
+                    self.cache.clear()
+            self.stop.wait(backoff)
+            backoff = min(60, backoff * 2)
+
     def listen(self):
         if self.thread is not None and self.thread.is_alive():
             return
+        if self.hot and (self.market_thread is None or not self.market_thread.is_alive()):
+            self.market_thread = threading.Thread(target=self._market_feed, daemon=True)
+            self.market_thread.start()
         self.thread = threading.Thread(target=self._listen, daemon=True)
         self.thread.start()
 
@@ -479,6 +602,7 @@ class Gateway:
                                 "type": topic, "user": user}}))
                     last_ping = time.monotonic()
                     last_frame = dict.fromkeys(users, last_ping)
+                    subscribed = set()
                     while not self.stop.is_set():
                         if self.streams and time.monotonic() - min(last_frame.values()) > 8:
                             raise Unsafe("Пропали снимки одного из счетов")
@@ -489,10 +613,25 @@ class Gateway:
                             msg = json.loads(ws.recv(timeout=1))
                         except TimeoutError:
                             continue
+                        if msg.get("channel") == "subscriptionResponse":
+                            topic = msg.get("data", {}).get("subscription", {})
+                            if topic.get("type") == "userFills":
+                                subscribed.add(topic["user"].lower())
+                                if not self.connected and subscribed.issuperset(users):
+                                    if self.epoch:
+                                        self.epoch += 1
+                                        self.events.put((None, [], True))
+                                    self.connected = True
+                            continue
                         if msg.get("channel") == "error":
                             raise Unsafe("WebSocket отклонил подписку")
                         if self.streams and msg.get("channel") == "allDexsClearinghouseState":
-                            self.streams.receive(msg["data"])
+                            try:
+                                self.streams.receive(msg["data"])
+                            except StaleSnapshot:
+                                # Discard just this frame. The per-user watchdog still
+                                # requires a fresh replacement; keep processing fills.
+                                continue
                             last_frame[msg["data"]["user"].lower()] = time.monotonic()
                             backoff = 1
                             continue
@@ -504,6 +643,9 @@ class Gateway:
                             backoff = 1
                             self.events.put((user, data["fills"], bool(data.get("isSnapshot"))))
             except Exception as error:
+                self.connected = False
+                self.epoch += 1
+                self.events.put((None, [], True))
                 if self.streams:
                     self.streams.clear()
                 if not self.stop.is_set():

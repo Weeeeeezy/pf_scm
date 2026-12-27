@@ -26,6 +26,7 @@ class SpeedTests(unittest.TestCase):
 
     def event(self):
         self.engine.since[""] = now_ms() - 100
+        self.engine.ledger.started["", SECOND] = self.engine.since[""]
         self.engine.notification((SECOND, [{"coin": "SOL", "time": now_ms()}], False))
 
     def test_second_wallet_fill_bypasses_ws_and_joins_burst(self):
@@ -142,3 +143,83 @@ class SpeedTests(unittest.TestCase):
         api.rest_pairs.return_value = {"": (sol(0), sol(0), sol(0))}
         self.engine.poll(self.engine.fast_due(float("inf"), {}), urgent=True)
         api.rest_pairs.assert_called_once_with([""])
+
+    def test_repeated_missing_ws_frames_schedule_periodic_rest(self):
+        api = Gateway(config())
+        self.addCleanup(api.close)
+        api.listen = Mock()
+        api.streams = AccountStreams(api.config, [""])
+        api.markets = {"SOL": 2}
+        self.engine.api = api
+        api.rest_pairs = Mock(return_value={"": (sol(0), sol(0), sol(0))})
+        with patch("hedge.engine.time.monotonic", return_value=100) as clock:
+            for t in range(100, 111):
+                clock.return_value = t
+                self.engine.poll([""])
+                due = self.engine.fast_due(t, {})
+                if due:
+                    self.engine.poll(due, urgent=True)
+        self.assertGreaterEqual(api.rest_pairs.call_count, 2)
+        self.assertLessEqual(api.rest_pairs.call_count, 6)
+
+    def test_bad_status_does_not_abort_reconciliation(self):
+        self.api.current = sol(1), sol(0), sol(0)
+        self.api.responses = [TimeoutError()]
+        self.engine.poll([""])
+        pending = self.engine.pending["SOL"]
+        pending.expires = now_ms() - 2000
+        self.api.lookup = {"status": "order", "order": {"status": None, "order": {
+            "cloid": pending.cloid, "coin": "SOL", "side": "A", "origSz": "1"}}}
+        self.engine.poll([""])
+        self.assertTrue(self.engine.tracks["SOL"].paused)
+        self.assertEqual(len(self.api.sent), 1)
+
+    def test_mixed_reply_must_not_be_retried_as_a_rejection(self):
+        self.api.current = sol(1), sol(0), sol(0)
+        self.api.responses = [{"status": "ok", "response": {"data": {"statuses": [
+            {"error": "rejected", "filled": {"totalSz": "1"}}]}}}]
+        self.engine.poll([""])
+        self.assertIn("SOL", self.engine.pending)
+        self.assertNotIn("SOL", self.engine.next_try)
+
+    def test_status_timeout_retries_only_id_then_resolves(self):
+        self.api.current = sol(1), sol(0), sol(0)
+        self.api.responses = [TimeoutError()]
+        self.engine.poll([""])
+        pending = self.engine.pending["SOL"]
+        pending.expires = now_ms() - 2000
+        self.api.status = Mock(side_effect=[TimeoutError(), {"status": "order", "order": {
+            "status": "filled", "order": {"cloid": pending.cloid, "coin": "SOL",
+                                         "side": "A", "origSz": "1"}}}])
+        self.engine.poll([""])
+        self.assertEqual(self.api.status.call_count, 1)
+        self.assertTrue(self.engine.pending)
+        self.api.current = sol(1), sol(0), sol(-1)
+        pending.retry_status_at = 0
+        self.engine.poll([""])
+        self.assertEqual(self.api.status.call_count, 2)
+        self.assertFalse(self.engine.pending)
+        self.assertEqual(len(self.api.sent), 1)
+
+    def test_status_persistent_transport_error_stops_retries(self):
+        self.api.current = sol(1), sol(0), sol(0)
+        self.api.responses = [TimeoutError()]
+        self.engine.poll([""])
+        pending = self.engine.pending["SOL"]
+        pending.expires = now_ms() - 2000
+        self.api.status = Mock(side_effect=TimeoutError())
+        for _ in range(4):
+            pending.retry_status_at = 0
+            self.engine.poll([""])
+        self.assertEqual(self.api.status.call_count, 3)
+        self.assertTrue(self.engine.tracks["SOL"].paused)
+        self.assertEqual(len(self.api.sent), 1)
+
+    def test_same_frame_settles_later_coin_before_increasing_earlier_one(self):
+        from test_engine import state
+        self.api.markets = {"SOL": 2, "ETH": 4}
+        self.api.current = sol(1), sol(0), sol(0)
+        self.engine.poll([""])
+        self.api.current = state(SOL=1, ETH=2), sol(0), sol(-1)
+        self.engine.poll([""])
+        self.assertEqual([o.coin for o in self.api.sent], ["SOL", "ETH"])
