@@ -8,6 +8,15 @@ from . import calculator, database
 from .sync import sync
 
 
+def _call_summary(calls):
+    result = {k: v for k, v in calls.items() if k != "rows"}
+    if calls["comparison"]:
+        result["comparison"] = {k: v for k, v in calls["comparison"].items() if k != "rows"}
+    if "groups" in calls:
+        result["groups"] = [_call_summary(group) for group in calls["groups"]]
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description="Аналитика зеркальных сделок Hyperliquid")
     parser.add_argument("command", nargs="?", choices=("serve", "sync", "report"), default="serve")
@@ -43,9 +52,7 @@ def main():
     r = calculator.report(book)
     calls = r["calls"]
     if calls:
-        calls = {k: v for k, v in calls.items() if k != "rows"}
-        if calls["comparison"]:
-            calls["comparison"] = {k: v for k, v in calls["comparison"].items() if k != "rows"}
+        calls = _call_summary(calls)
     print(database.encode(dict(utc=datetime.fromtimestamp(book["asof"]/1000, timezone.utc).isoformat(),
         added=added, records={k: len(book[k]) for k in ("fills", "funding", "orders", "cycles")},
         calls=calls,

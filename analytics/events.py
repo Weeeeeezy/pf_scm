@@ -28,6 +28,10 @@ def is_perp_fill(row):
     return is_contract(row["coin"]) and row.get("dir") not in ("Buy", "Sell")
 
 
+def fill_uid(wallet, time, coin, tid, oid, side):
+    return f"{wallet}/{coin}/{time}/{tid}/{oid}/{side}"
+
+
 def fill(wallet, row):
     t, coin, side = row["time"], row["coin"], row["side"]
     qty, price = number(row["sz"]), number(row["px"])
@@ -37,7 +41,7 @@ def fill(wallet, row):
                 price=price, start=number(row["startPosition"]), fee=number(row["fee"]),
                 builder=number(row.get("builderFee", 0)), oid=str(row["oid"]), tid=str(row["tid"]),
                 closed=number(row["closedPnl"]), token=row["feeToken"],
-                uid=f"{wallet}/{coin}/{t}/{row['tid']}/{row['oid']}/{side}")
+                uid=fill_uid(wallet, t, coin, row["tid"], row["oid"], side))
 
 
 def funding(wallet, row):

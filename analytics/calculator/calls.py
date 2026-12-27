@@ -1,4 +1,4 @@
-"""Attribute follower increases to a configured leader, independently of hedge matching."""
+"""Attribute each follower increase to its assigned leader, independently of hedge matching."""
 from bisect import bisect_right
 from collections import defaultdict
 from decimal import Decimal as D
@@ -37,12 +37,12 @@ def totals(rows):
                 margin=None if missing else observed + calculated)
 
 
-def matched_entries(cycles, windows, excluded, source, coin, since, until):
+def matched_entries(cycles, leader, windows, accounts, coin, since, until):
     rows = []
     for cycle in cycles:
         name = cycle["source"]
-        if (name in excluded or cycle.get("status") == "UNASSIGNED"
-                or (source and source != name) or (coin and cycle["coin"] != coin)):
+        if (name not in accounts or cycle.get("status") == "UNASSIGNED"
+                or (coin and cycle["coin"] != coin)):
             continue
         for leg in cycle["legs"]:
             t = leg["time"]
@@ -61,7 +61,7 @@ def matched_entries(cycles, windows, excluded, source, coin, since, until):
             amount, basis = entry_margin(leg)
             row = dict(id=leg["uid"], position=cycle["id"], source=name, coin=leg["coin"],
                        time=t, qty=qty, price=leg["price"], leverage=leg["leverage"],
-                       signal=signal, leaderStart=opened, leaderEnd=closed, addition=bool(start),
+                       leader=leader, signal=signal, leaderStart=opened, leaderEnd=closed, addition=bool(start),
                        margin=amount, basis=basis, marginTime=leg.get("marginTime"),
                        historicalEstimate=leg.get("historicalEstimate", False))
             rows.append(row)
@@ -76,24 +76,37 @@ def by_account(rows, names=()):
     return [dict(name=name, **totals(items)) for name, items in sorted(grouped.items())]
 
 
+def compare_tail(book, group, windows, rows, coin, since, until):
+    observers = group["observers"]
+    outside = matched_entries(book["observerCycles"], group["leader"], windows, observers, coin, since, until)
+    combined = rows + outside
+    stale = [name for name in observers if name in book["observerStale"]]
+    result = dict(rows=outside, wallets=by_account(outside, observers), stale=stale,
+                  accountCount=len({r["source"] for r in combined}), **totals(combined))
+    if stale:
+        result["margin"] = None
+    return result
+
+
 def call_report(book, source=None, coin=None, since=None, until=None):
-    leader = book.get("callLeader")
-    if not leader:
+    if not book.get("callGroups"):
         return None
-    # Match against the entire book before applying filters to follower execution times.
-    windows = leader_windows(book, leader)
-    excluded = book.get("callExcluded", [])
-    rows = matched_entries(book["cycles"], windows, (leader, book["hedge"], *excluded),
-                           source, coin, since, until)
-    comparison = None
-    observers = book.get("observerAddresses")
-    if observers and not source:
-        outside = matched_entries(book["observerCycles"], windows, (), None, coin, since, until)
-        combined = rows + outside
-        stale = book["observerStale"]
-        comparison = dict(rows=outside, wallets=by_account(outside, observers), stale=stale,
-                          accountCount=len({r["source"] for r in combined}), **totals(combined))
-        if stale:
-            comparison["margin"] = None
-    return dict(leader=leader, excluded=excluded, rows=rows, wallets=by_account(rows),
-                comparison=comparison, **totals(rows))
+    groups, rows = [], []
+    for group in book["callGroups"]:
+        # Assignments are disjoint. Never use another leader's overlapping window.
+        leader = group["leader"]
+        windows = leader_windows(book, leader)
+        names = {name for name in group["followers"] if not source or name == source}
+        entries = matched_entries(book["cycles"], leader, windows, names, coin, since, until)
+        comparison = None
+        if group["observers"] and not source:
+            comparison = compare_tail(book, group, windows, entries, coin, since, until)
+        groups.append(dict(**group, wallets=by_account(entries, names),
+                           comparison=comparison, **totals(entries)))
+        rows.extend(entries)
+    rows.sort(key=lambda r: (r["time"], r["id"]), reverse=True)
+    # Keep the original single-leader API without combining unrelated Tail Vol. comparisons.
+    single = groups[0] if len(groups) == 1 else None
+    return dict(leader=single["leader"] if single else None, excluded=book["callExcluded"],
+                comparison=single["comparison"] if single else None, groups=groups,
+                rows=rows, wallets=by_account(rows), **totals(rows))

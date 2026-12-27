@@ -20,7 +20,7 @@ def detail(c, book):
         a, b = by_id[m["a"]], by_id[m["b"]]
         pairs.append(dict(time=a["time"], hedgeTime=b["time"], qty=m["qty"], lag=m["lag"],
                           shared=b.get("shared", False), originalQty=b.get("originalQty", b["qty"]),
-                          late=m["late"],
+                          late=m["late"], manual=m.get("manual", False),
                           sourcePx=a["price"], hedgePx=b["price"], side="buy" if D(a["qty"]) > 0 else "sell"))
     return dict(**{k: c[k] for k in ("id", "source", "coin", "start", "end", "coverage", "status", "incomplete")},
                 size=sum((abs(D(f["qty"])) for f in opening), ZERO),
@@ -124,11 +124,15 @@ def report(book, source=None, coin=None, since=None, until=None):
     calls = call_report(book, source, coin, since, until)
     call_positions = None
     if calls:
-        called = {r["position"] for r in calls["rows"]}
+        called = {r["position"]: r["leader"] for r in calls["rows"]}
         for cycle in details:
             cycle["called"] = cycle["id"] in called
         # A position is counted once even across multiple additions or leader windows.
-        call_positions = portfolio([c for c in book["cycles"] if c["id"] in called], book, by_id)
+        positions = [c for c in book["cycles"] if c["id"] in called]
+        call_positions = portfolio(positions, book, by_id)
+        for group in calls["groups"]:
+            selected = [c for c in positions if called[c["id"]] == group["leader"]]
+            group["callPositions"] = portfolio(selected, book, by_id)
     ended = sorted((c for c in details if c["end"] is not None), key=lambda x: x["end"])
     return dict(
         asof=book["asof"], network=book["network"], window=book["window"],

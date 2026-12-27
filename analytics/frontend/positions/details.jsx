@@ -19,7 +19,7 @@ function Pairs({ cycle }) {
       <Cell align="right"><Amount value={p.hedgePx} digits={10} /></Cell>
       <Cell align="right"><Time value={p.hedgeTime} /></Cell>
       <Cell align="right"><Amount value={p.lag / 1000} digits={3} unit="с" />
-        {p.late && <small className="share caution">Вне окна</small>}</Cell>
+        {p.late && <small className="share caution">{p.manual ? 'Связано вручную · вне окна' : 'Вне окна'}</small>}</Cell>
     </Row>)}
   </GridTable>;
 }

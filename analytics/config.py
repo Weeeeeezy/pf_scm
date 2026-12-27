@@ -17,6 +17,13 @@ class Wallet:
 
 
 @dataclass(frozen=True)
+class CallGroup:
+    leader: str
+    followers: tuple[str, ...]
+    observers: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class Config:
     network: str
     wallets: tuple[Wallet, ...]  # hedge first
@@ -24,6 +31,41 @@ class Config:
     refresh_seconds: int = 60
     call_leader: str | None = None
     observers: tuple[Wallet, ...] = ()  # Never take part in PnL, hedging or live positions.
+
+    call_groups: tuple[CallGroup, ...] = ()
+
+    def __post_init__(self):
+        if not self.call_groups:
+            return
+        if self.call_leader is not None:
+            raise ValueError("Используйте либо call_leader, либо [[call_groups]].")
+        sources = {w.name for w in self.wallets if not w.hedge and not w.exclude_from_calls}
+        observers = {w.name for w in self.observers}
+        assigned = set()
+        for group in self.call_groups:
+            for name in (group.leader, *group.followers):
+                if name not in sources:
+                    raise ValueError(f"{name} не входит в список источников для коллов.")
+                if name in assigned:
+                    raise ValueError(f"{name} уже участвует в группе коллов.")
+                assigned.add(name)
+            for name in group.observers:
+                if name not in observers:
+                    raise ValueError(f"Внешний счёт {name} не найден или уже закреплён.")
+                observers.remove(name)
+        if observers:
+            raise ValueError("Укажите группу для внешних счетов " + ", ".join(sorted(observers)))
+
+    @property
+    def groups(self):
+        """One JSON representation for explicit groups and old single-leader configs."""
+        groups = self.call_groups
+        if self.call_leader:
+            followers = tuple(w.name for w in self.wallets if not w.hedge
+                              and w.name != self.call_leader and not w.exclude_from_calls)
+            groups = (CallGroup(self.call_leader, followers, tuple(self.observer_addresses)),)
+        return [dict(leader=g.leader, followers=list(g.followers), observers=list(g.observers))
+                for g in groups]
 
     @property
     def observer_addresses(self):
@@ -50,6 +92,22 @@ class Config:
         # Preserve the user's casing in the UI. API requests and database IDs stay lowercase.
         return [dict(name=w.name, address=w.display_address or w.address, hedge=w.hedge)
                 for w in self.wallets]
+
+
+def _call_groups(raw):
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("Укажите хотя бы одну группу в [[call_groups]].")
+    groups = []
+    for row in raw:
+        if (not isinstance(row, dict) or set(row) - {"leader", "followers", "observers"}
+                or not isinstance(row.get("leader"), str)):
+            raise ValueError("Проверьте поля [[call_groups]] и имя лидера.")
+        followers, observers = row.get("followers"), row.get("observers", [])
+        for names in (followers, observers):
+            if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+                raise ValueError("В followers и observers ожидаются списки имён счетов.")
+        groups.append(CallGroup(row["leader"], tuple(followers), tuple(observers)))
+    return tuple(groups)
 
 
 def load_config(path=ROOT / "config.toml"):
@@ -89,6 +147,7 @@ def load_config(path=ROOT / "config.toml"):
     leader = raw.get("call_leader")
     if leader is not None and leader not in [w.name for w in wallets if not w.hedge]:
         raise ValueError("call_leader должен совпадать с именем одного из источников Pump.fun.")
-    if observers and not leader:
-        raise ValueError("Для сверки с внешними адресами нужен call_leader.")
-    return Config(raw["network"], wallets, match, refresh, leader, observers)
+    groups = _call_groups(raw["call_groups"]) if "call_groups" in raw else ()
+    if observers and not (leader or groups):
+        raise ValueError("Для сверки с внешними адресами укажите коллера.")
+    return Config(raw["network"], wallets, match, refresh, leader, observers, groups)

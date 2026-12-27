@@ -1,0 +1,156 @@
+from dataclasses import replace
+from decimal import Decimal as D
+
+from analytics import calculator, database, sync
+from analytics.config import CallGroup, Wallet, load_config
+from analytics.tests.fixtures import BASE, CFG, SyncTestCase
+
+
+class CallGroupTests(SyncTestCase):
+    def setUp(self):
+        super().setUp()
+        extra = tuple(Wallet(name, "0x" + digit * 40)
+                      for name, digit in (("A3", "5"), ("idle", "6"), ("outside", "7")))
+        for w in extra:
+            self.api.by_address[w.address] = w.name
+            self.api.data[w.name] = dict(userFillsByTime=[], userFunding=[], historicalOrders=[])
+        self.cfg = replace(CFG, wallets=CFG.wallets + extra[:2], observers=extra[2:], call_groups=(
+            CallGroup("A", ("A1", "idle"), ("outside",)), CallGroup("A2", ("A3",))))
+        with database.connect(self.path) as db, db:
+            for w in self.cfg.wallets + self.cfg.observers:
+                database.sample(db, database.wallet_id(db, self.cfg, w), "SOL", BASE, 2, "isolated")
+
+    def report(self, cfg=None, **filters):
+        with database.connect(self.path) as db:
+            return calculator.report(database.load_book(db, cfg or self.cfg), **filters)
+
+    def test_config_validates_exclusive_follower_and_observer_assignments(self):
+        path = self.path.with_suffix(".toml")
+        accounts = ""
+        for w in self.cfg.wallets + self.cfg.observers:
+            section = "[hedge]" if w.hedge else "[[call_observers]]" if w in self.cfg.observers else "[[sources]]"
+            accounts += f'{section}\nname = "{w.name}"\naddress = "{w.address}"\n'
+        groups = """network = "mainnet"
+[[call_groups]]
+leader = "A"
+followers = ["A1", "idle"]
+observers = ["outside"]
+[[call_groups]]
+leader = "A2"
+followers = ["A3"]
+"""
+        path.write_text(groups + accounts, encoding="utf-8")
+        self.assertEqual(load_config(path).call_groups, self.cfg.call_groups)
+        for bad in [
+            'call_leader = "A"\n' + groups,
+            groups.replace('"A2"', '"A"'),
+            groups.replace('["A3"]', '"A3"'),
+            groups + 'observers = ["outside"]\n',
+            groups.replace('["outside"]', '["A1"]'),
+            *(groups.replace('["A3"]', f'["{n}"]') for n in ("A1", "A", "A2", "B", "outside", "absent")),
+        ]:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                path.write_text(bad + accounts, encoding="utf-8")
+                load_config(path)
+        path.write_text(groups + accounts.replace('name = "A1"', 'name = "A1"\nexclude_from_calls = true'),
+                        encoding="utf-8")
+        with self.assertRaises(ValueError):
+            load_config(path)
+
+    def test_simultaneous_leaders_share_one_hedge_without_repeating_fees_or_pnl(self):
+        fill = self.api.fill
+        fill("A", 10, 1, fee=".01")
+        fill("A2", 10, 1, fee=".01")
+        fill("A1", 11, 1, fee=".02")
+        fill("A1", 12, 1, fee=".02")
+        fill("A3", 13, 3, fee=".06")
+        fill("outside", 14, 4, fee="9")
+        fill("B", 15, -7, fee=".07")
+        self.api.fund("A1", 100, 2, "-.01")
+        for name, qty, fee in (("A", -1, ".01"), ("A2", -1, ".01"),
+                               ("A1", -2, ".04"), ("A3", -3, ".06")):
+            fill(name, 40_000, qty, 110, fee)
+        fill("B", 40_001, 7, 110, ".07")
+        sync.sync(self.path, self.cfg, self.api)
+        report = self.report()
+        calls = report["calls"]
+        self.assertIsNone(calls["leader"])
+        self.assertIsNone(calls["comparison"])
+        self.assertEqual((calls["signals"], calls["positions"], calls["fills"], calls["margin"]),
+                         (2, 2, 3, 250))
+        self.assertCountEqual([(r["leader"], r["source"]) for r in calls["rows"]],
+                              [("A", "A1"), ("A", "A1"), ("A2", "A3")])
+        a, b = sorted(calls["groups"], key=lambda g: g["leader"])
+        self.assertEqual({w["name"]: w["margin"] for w in a["wallets"]}, {"A1": 100, "idle": 0})
+        self.assertEqual((a["margin"], b["margin"]), (100, 150))
+        self.assertEqual(a["comparison"]["margin"], 300)
+        self.assertEqual(a["comparison"]["accountCount"], 2)
+        self.assertEqual([r["source"] for r in a["comparison"]["rows"]], ["outside"])
+        self.assertIsNone(b["comparison"])
+        for total, fees, net in ((a["callPositions"], ".12", "-.13"),
+                                 (b["callPositions"], ".18", "-.18"),
+                                 (report["callPositions"], ".30", "-.31"),
+                                 (report["all"], ".38", "-.39")):
+            self.assertEqual((total["fees"], total["net"]), (D(fees), D(net)))
+        database.initialize(self.path)
+        _, added = sync.sync(self.path, self.cfg, self.api)
+        self.assertFalse(any(added.values()))
+        self.assertEqual(self.report(), report)
+
+    def test_only_the_assigned_direction_and_window_qualify(self):
+        fill = self.api.fill
+        fill("A", 10, 1)
+        fill("A2", 10, -1)
+        fill("A1", 11, -1)  # Matches the other leader only.
+        fill("A3", 12, 1)
+        fill("A1", 13, 3)   # Only the new long of 2 counts.
+        fill("A3", 14, -4)  # Only the new short of 3 counts.
+        fill("A", 20, -1)
+        fill("A1", 20, 1)
+        fill("A3", 21, -1)
+        sync.sync(self.path, self.cfg, self.api)
+        calls = self.report()["calls"]
+        self.assertCountEqual([(r["leader"], r["qty"]) for r in calls["rows"]],
+                              [("A", 2), ("A2", -3), ("A2", -1)])
+        self.assertEqual(calls["margin"], 300)
+        filtered = self.report(source="A1")["calls"]
+        self.assertEqual((filtered["fills"], filtered["margin"]), (1, 100))
+        self.assertEqual([w["name"] for g in filtered["groups"] for w in g["wallets"]], ["A1"])
+        self.assertTrue(all(g["comparison"] is None for g in filtered["groups"]))
+        self.assertEqual(self.report(source="A")["calls"]["fills"], 0)
+
+    def test_group_without_followers_keeps_only_its_external_comparison(self):
+        cfg = replace(self.cfg, call_groups=(CallGroup("A", (), ("outside",)), self.cfg.call_groups[1]))
+        self.api.fill("A", 10, 1)
+        self.api.fill("outside", 11, 3)
+        self.api.fill("A1", 12, 1, fee=".03")  # Unassigned, but still ours.
+        sync.sync(self.path, cfg, self.api)
+        report = self.report(cfg)
+        calls = report["calls"]
+        group = next(g for g in calls["groups"] if g["leader"] == "A")
+        self.assertEqual((group["wallets"], group["fills"], group["margin"]), ([], 0, 0))
+        self.assertEqual(group["comparison"]["margin"], 150)
+        self.assertEqual(calls["rows"], [])
+        self.assertEqual(report["all"]["fees"], D(".03"))
+
+    def test_offline_reassignment_and_rename_rebuild_from_the_same_journal(self):
+        self.api.fill("A", 10, 1)
+        self.api.fill("A2", 11, -1)
+        self.api.fill("A1", 12, 1)
+        self.api.fill("A3", 13, -2)
+        sync.sync(self.path, self.cfg, self.api)
+        before = self.report()
+        self.assertEqual(before["calls"]["margin"], 150)
+        swapped = replace(self.cfg, call_groups=(
+            CallGroup("A", ("A3", "idle"), ("outside",)), CallGroup("A2", ("A1",))))
+        reassigned = self.report(swapped)
+        self.assertEqual(reassigned["calls"]["fills"], 0)
+        self.assertEqual(reassigned["all"], before["all"])
+        renamed = replace(self.cfg, wallets=tuple(
+            replace(w, name="new") if w.name == "A1" else w for w in self.cfg.wallets),
+            call_groups=(CallGroup("A", ("new", "idle"), ("outside",)), self.cfg.call_groups[1]))
+        after = self.report(renamed)
+        self.assertEqual({r["source"] for r in after["calls"]["rows"]}, {"new", "A3"})
+        self.assertEqual(after["addresses"]["new"], before["addresses"]["A1"])
+        self.assertEqual(after["callPositions"], before["callPositions"])
+        self.assertEqual(after["all"], before["all"])

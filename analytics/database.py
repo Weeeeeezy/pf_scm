@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import sqlite3
 
-from .events import event_id
+from .events import event_id, fill_uid
 from .matcher import REPORT_VERSION, build
 from .margins import SNAPSHOT_WINDOW_MS
 
@@ -17,6 +17,14 @@ CREATE TABLE IF NOT EXISTS fills(
  wallet INTEGER NOT NULL REFERENCES wallets(id), time INTEGER NOT NULL, coin TEXT NOT NULL,
  tid TEXT NOT NULL, oid TEXT NOT NULL, side TEXT NOT NULL, raw TEXT NOT NULL,
  PRIMARY KEY(wallet,time,coin,tid,oid,side)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS manual_closes(
+ coin TEXT NOT NULL,
+ a_wallet INTEGER NOT NULL, a_time INTEGER NOT NULL, a_tid TEXT NOT NULL, a_oid TEXT NOT NULL, a_side TEXT NOT NULL,
+ b_wallet INTEGER NOT NULL, b_time INTEGER NOT NULL, b_tid TEXT NOT NULL, b_oid TEXT NOT NULL, b_side TEXT NOT NULL,
+ PRIMARY KEY(a_wallet,a_time,coin,a_tid,a_oid,a_side),
+ UNIQUE(b_wallet,b_time,coin,b_tid,b_oid,b_side),
+ FOREIGN KEY(a_wallet,a_time,coin,a_tid,a_oid,a_side) REFERENCES fills(wallet,time,coin,tid,oid,side),
+ FOREIGN KEY(b_wallet,b_time,coin,b_tid,b_oid,b_side) REFERENCES fills(wallet,time,coin,tid,oid,side));
 CREATE TABLE IF NOT EXISTS funding(
  wallet INTEGER NOT NULL REFERENCES wallets(id), time INTEGER NOT NULL, coin TEXT NOT NULL,
  hash TEXT NOT NULL, raw TEXT NOT NULL, PRIMARY KEY(wallet,time,coin,hash)) WITHOUT ROWID;
@@ -256,6 +264,52 @@ def save_batch(db, cfg, w, batch, end):
     return counts
 
 
+def manual_closes(db, cfg):
+    """Resolve immutable fill keys against current wallet names, including offline renames."""
+    sources = {w.address: w.name for w in cfg.wallets if not w.hedge}
+    rows = db.execute(
+        "SELECT a.address,m.* FROM manual_closes m JOIN wallets a ON a.id=m.a_wallet "
+        "JOIN wallets b ON b.id=m.b_wallet WHERE a.network=? AND b.network=? AND b.address=?",
+        (cfg.network, cfg.network, cfg.wallets[0].address))
+    links = {}
+    for r in rows:
+        if r["address"] in sources:
+            a = fill_uid(sources[r["address"]], r["a_time"], r["coin"], r["a_tid"], r["a_oid"], r["a_side"])
+            b = fill_uid(cfg.hedge, r["b_time"], r["coin"], r["b_tid"], r["b_oid"], r["b_side"])
+            links[b] = a
+    return links
+
+
+def link_close(path, cfg, source, coin, source_tid, hedge_tid):
+    """Record an explicit, one-to-one late exit. Roll back unless both receipts fit exactly."""
+    with connect(path) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+
+        def key(name, tid):
+            wallet = next((w for w in cfg.wallets if w.name == name), None)
+            if wallet is None:
+                raise ValueError(f"Неизвестный счёт {name}")
+            rows = db.execute(
+                "SELECT f.wallet,f.time,f.tid,f.oid,f.side FROM fills f JOIN wallets w ON f.wallet=w.id "
+                "WHERE w.network=? AND w.address=? AND f.coin=? AND f.tid=?",
+                (cfg.network, wallet.address, coin, str(tid))).fetchall()
+            if len(rows) != 1:
+                raise ValueError(f"{name} · {coin} · {tid} — требуется одно исполнение")
+            return tuple(rows[0])
+
+        a, b = key(source, source_tid), key(cfg.hedge, hedge_tid)
+        db.execute("INSERT INTO manual_closes VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
+                   (coin, *a, *b))
+        book = build(cfg, journal(db, cfg))
+        source_uid = fill_uid(source, a[1], coin, *a[2:])
+        hedge_uid = fill_uid(cfg.hedge, b[1], coin, *b[2:])
+        if not any(m.get("manual") and m["a"] == source_uid and m["b"] == hedge_uid
+                   for c in book["cycles"] for m in c["matches"]):
+            raise ValueError("Исполнения уже распределены или не закрывают одну долю хеджа.")
+        book["asof"] = max(book["asof"], report_time(db, cfg) or 0)
+        cache(db, cfg, book)
+
+
 def journal(db, cfg):
     result = {}
     for wallet in cfg.wallets + cfg.observers:
@@ -281,6 +335,7 @@ def journal(db, cfg):
         for r in db.execute("SELECT * FROM leverage_changes WHERE wallet=? ORDER BY coin,time", (wid,)):
             data["changes"].setdefault(r["coin"], []).append((r["time"], r["factor"]))
         result[wallet.name] = data
+    result[cfg.hedge]["manualCloses"] = manual_closes(db, cfg)
     return result
 
 
@@ -308,7 +363,8 @@ def load_book(db, cfg):
             return None
         book = json.loads(row[0])
         if (book.get("version") != REPORT_VERSION or book["wallets"] != cfg.accounts
-                or book.get("window") != cfg.match_seconds or book.get("callLeader") != cfg.call_leader
+                or book.get("window") != cfg.match_seconds or book.get("callGroups") != cfg.groups
+                or book.get("manualCloses") != manual_closes(db, cfg)
                 or book.get("callExcluded") != cfg.call_excluded
                 or book.get("observerAddresses") != cfg.observer_addresses):
             # Rebuild legacy associations from original receipts, even offline.

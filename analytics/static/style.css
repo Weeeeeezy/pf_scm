@@ -426,7 +426,21 @@ footer span {gap: 6px}
 .margin-observation>div>small {display: block; margin-top: 5px}
 .call-flag {color: var(--violet); font-size: 11.5px; display: block; margin-top: 2px}
 .call-info p {color: #bbc5db; font-size: 13px; line-height: 1.55}
-.call-info .account {flex: 0 0 auto}
+.call-info .MuiToggleButtonGroup-root {flex-shrink: 0; max-width: 100%; overflow-x: auto}
+.call-info .MuiToggleButton-root {text-transform: none; font-size: 13px; padding: 6px 16px}
+.call-groups {display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 465px), 1fr)); gap: var(--gap)}
+.call-group {container-type: inline-size; display: grid; gap: 12px; align-content: start; padding: 16px var(--pad)}
+.call-group .identity b {font-size: 18px; color: var(--violet)}
+.call-followers {display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12.5px}
+.call-followers span {background: #242b3d; color: #d3dcf1; padding: 3px 8px; border-radius: 6px}
+.call-stats {display: grid; grid-template-columns: 1.1fr .95fr 1fr 1fr; gap: 10px;
+  padding-top: 12px; border-top: 1px solid var(--border)}
+.call-stats b {display: block; font-size: 16px; margin-top: 3px}
+.call-stats .amount {white-space: normal; overflow-wrap: anywhere}
+.call-stats .unit {font-size: 11px}
+@container (max-width: 520px) {
+  .call-stats {grid-template-columns: repeat(2, minmax(0, 1fr))}
+}
 .call-metrics {grid-template-columns: repeat(4, minmax(0, 1fr))}
 .tail-summary {display: grid; align-items: center; gap: 12px var(--gap); padding: 14px var(--pad);
   grid-template-columns: 1.15fr 1fr minmax(0,3.8fr) 1.2fr}
@@ -455,7 +469,6 @@ footer span {gap: 6px}
 @media (max-width: 1040px) {
   .call-metrics {grid-template-columns: repeat(2, minmax(0, 1fr))}
   .call-info {align-items: flex-start; flex-direction: column; gap: 10px}
-  .call-info code {white-space: normal; overflow-wrap: anywhere}
   .position-list .MuiTableCell-root {padding-inline: 6px}
 }
 @media (max-width: 860px) {
@@ -464,8 +477,10 @@ footer span {gap: 6px}
   .position .owner .call-flag {display: inline-block; margin-top: 4px}
 }
 @media (max-width: 570px) {
+  .call-info .MuiToggleButtonGroup-root {width: 100%}
+  .call-info .MuiToggleButton-root {flex: 1 auto; padding: 7px 10px}
   .tail-summary {grid-template-columns: repeat(2, minmax(0,1fr)); padding: 13px}
-  .tail-heading {grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between}
+  .tail-heading {grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between}
   .tail-wallets {grid-row: 3}
   .tail-wallets>div {flex-wrap: wrap; gap: 6px}
   .tail-summary>.tail-value:not(.tail-total) {text-align: left}

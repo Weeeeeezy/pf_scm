@@ -224,7 +224,29 @@ def update_coverage(cycle):
         cycle["status"] = "PARTIAL" if matched else "UNHEDGED"
 
 
-def pair_coin(cycles, hedge, window):
+def manual_exit(matcher, source_uid, receipt):
+    """Use a confirmed late reduction only for a completely free, fully hedged source exit."""
+    for leg, cycle in matcher.legs:
+        if leg["uid"] != source_uid:
+            continue
+        qty = receipt["qty"]
+        if (cycle["ambiguous"] or cycle["end"] != leg["time"]
+                or leg["start"] + leg["qty"] != 0 or leg["qty"] != -qty
+                or matcher.remaining[source_uid] != abs(qty)
+                or receipt["time"] - leg["time"] <= matcher.window
+                or receipt["start"] * qty >= 0 or abs(receipt["start"]) < abs(qty)):
+            return False
+        # The source is flat. Its outstanding hedge must be exactly this receipt.
+        changes = cycle["legs"] + cycle["offsets"]
+        if any(f["time"] > receipt["time"] for f in changes) or sum(f["qty"] for f in changes) != -qty:
+            return False
+        allocate(receipt, [(leg, cycle)], matcher.remaining, late=True)
+        cycle["matches"][-1]["manual"] = True
+        return True
+    return False
+
+
+def pair_coin(cycles, hedge, window, manual=None):
     """Match timely fills, offset remaining sources, then check for late hedge closures."""
     matcher = ContractMatcher(cycles, hedge, window)
     unassigned = []
@@ -233,6 +255,8 @@ def pair_coin(cycles, hedge, window):
             unassigned.append(receipt)
     matcher.offset_sources(matcher.legs)
     rest = settle_late_closes(cycles, unassigned, matcher.remaining, window)
+    if manual:
+        rest = [b for b in rest if b["uid"] not in manual or not manual_exit(matcher, manual[b["uid"]], b)]
     for cycle in cycles:
         update_coverage(cycle)
     return rest

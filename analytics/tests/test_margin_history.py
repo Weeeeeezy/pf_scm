@@ -51,7 +51,11 @@ class MarginTests(SyncTestCase):
         self.assertEqual([r["marginKind"] for r in self.fills], ["flat", "actual", "actual", "actual"])
         self.assertEqual(self.fills[1]["marginMode"], "isolated")
         self.assertEqual(self.fills[1]["marginMark"], "60.41")
-        self.assertEqual(closed["calls"], result["calls"])
+        # Exits affect the group's position PnL, never its entry margin or matched rows.
+        group, = result["calls"]["groups"]
+        self.assertEqual(group["callPositions"], result["callPositions"])
+        expected = dict(result["calls"], groups=[dict(group, callPositions=closed["callPositions"])])
+        self.assertEqual(closed["calls"], expected)
         for _ in range(2):
             database.initialize(self.path)
             self.assertEqual(self.replay(), closed)

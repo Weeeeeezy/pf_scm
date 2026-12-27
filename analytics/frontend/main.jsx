@@ -94,6 +94,7 @@ function Dashboard({ server }) {
   const { botStart, saveBoundary } = useBotStart(server.scope);
   const [section, setSection] = useState(route);
   const [filters, setFilters] = useState(initialFilters);
+  const [callLeader, setCallLeader] = useState('');
   const [kind, setKind] = useState('fills');
   const [page, setPage] = useState(1);
   useEffect(() => {
@@ -125,7 +126,8 @@ function Dashboard({ server }) {
         : <AccountsProvider addresses={data.addresses}>
           {history ? <Ledger data={journal} url={historyUrl} kind={kind}
             setKind={v => { setKind(v); setPage(1); }} page={page} setPage={setPage} /> :
-            section === 'calls' ? <Calls key={reportUrl} calls={data.calls} totals={data.callPositions} sources={data.sources} /> :
+            section === 'calls' ? <Calls key={reportUrl} calls={data.calls} totals={data.callPositions}
+              leader={callLeader} onLeaderChange={setCallLeader} /> :
             <Report section={section} server={server} data={data} filters={filters}
               reportUrl={reportUrl} saveBoundary={saveBoundary} />}
         </AccountsProvider>}

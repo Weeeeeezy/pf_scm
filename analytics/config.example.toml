@@ -2,8 +2,20 @@
 network = "mainnet"
 match_seconds = 30
 refresh_seconds = 60
-# Имя источника, за которым следуют остальные. Без настройки коллы отключены.
+
+# Без настроек коллы отключены. Если лидер один, достаточно его имени.
 # call_leader = "Pump1"
+
+# Для нескольких лидеров вместо call_leader укажите отдельные группы.
+# Каждое имя должно совпадать с именем счёта ниже.
+# [[call_groups]]
+# leader = "Pump1"
+# followers = ["Pump2"]
+# observers = ["External"]
+#
+# [[call_groups]]
+# leader = "Pump3"
+# followers = ["Pump4"]
 
 [hedge]
 name = "Hyper"
@@ -16,7 +28,7 @@ name = "Pump1"
 # exclude_from_calls = true
 address = ""
 
-# Необязательно. Укажите call_leader и внешний адрес только для сверки коллов.
+# Необязательно. Внешний адрес только для сверки коллов.
 # [[call_observers]]
 # name = "External"
 # address = ""

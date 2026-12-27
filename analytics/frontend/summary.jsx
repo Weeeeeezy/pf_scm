@@ -15,13 +15,14 @@ export function Metric({ icon: Icon, title, value, children }) {
 }
 
 function CallMarginCard({ calls }) {
-  const excluded = [calls.leader, ...calls.excluded].join(', ');
-  return <Tooltip describeChild title={'Только наши входы и доборы по коллам ' + calls.leader +
-    ' за выбранный период. Исключены ' + excluded + ', внешние счета и хедж.'}>
+  const leaders = calls.groups.map(group => group.leader).join(', ');
+  return <Tooltip describeChild title={'Входы и доборы закреплённых тейлеров по коллам ' + leaders +
+    ' за выбранный период. Исключены сами коллеры, ' +
+    (calls.excluded.length ? calls.excluded.join(', ') + ', ' : '') + 'внешние счета и хедж.'}>
     <a className="margin-card call-margin" href="#calls">
-      <Metric icon={RadioTower} title="Маржа входов по коллу" value={<CallTotal item={calls} />}>
+      <Metric icon={RadioTower} title="Маржа входов по коллам" value={<CallTotal item={calls} />}>
         {calls.missing ? 'Нет данных о плече' :
-          <>Позиций · {calls.positions} &nbsp; Исполнений · {calls.fills}</>}
+          <>{leaders} · Входы и доборы · {calls.fills}</>}
       </Metric>
     </a>
   </Tooltip>;
@@ -99,6 +100,7 @@ export function Results({ totals, calls = false }) {
     <div className="result-scope">
       <b>{calls ? 'Позиции с коллом' : 'Результат позиций'}</b>
       <small>Закрыто · {closed.count} &nbsp; С учётом комиссий и фандинга</small>
+      {calls && <small>Комиссии · <Amount value={totals.fees} /></small>}
     </div>
     <div>
       <small>Сумма убытков{closed.losingCount != null && ' · ' + closed.losingCount}</small>

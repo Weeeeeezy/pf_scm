@@ -3,7 +3,17 @@ network = "mainnet"
 # Включая повторные попытки IOC. Совпадения по времени и объёму — оценка.
 match_seconds = 30
 refresh_seconds = 60
-call_leader = "sema_main"
+
+# За каждым коллером закреплены только его тейлеры. Для сверки Tail Vol.
+# учитываем внешний адрес unknown только у sema_main.
+[[call_groups]]
+leader = "sema_main"
+followers = ["raf_mobile", "nika_1", "sema_lobster_mob"]
+observers = ["unknown"]
+
+[[call_groups]]
+leader = "suren"
+followers = ["raf_safari", "sema_twink_old", "nika_2"]
 
 [hedge]
 name = "Hyper"
@@ -19,7 +29,7 @@ exclude_from_calls = true
 address = "0x4eA9b1823EC34E92E1A549A939fEF4b71FD8dD76"
 
 [[sources]]
-name = "nika"
+name = "nika_1"
 address = "0x4e03763390893dB82ce248dc680fC52c31161f8e"
 
 [[sources]]
@@ -27,8 +37,24 @@ name = "raf_mobile"
 address = "0x5a66D3E82F5BbA0D161871d36904Dc30D31A404C"
 
 [[sources]]
-name = "lobster"
-address = "0x696fcc91bc83e378433951df563313ff0e6f3e26"
+name = "sema_lobster_mob"
+address = "0x696fCc91bc83e378433951DF563313ff0e6F3E26"
+
+[[sources]]
+name = "suren"
+address = "0xC648141c1496f7300B0EF4E4129D1158e502de08"
+
+[[sources]]
+name = "raf_safari"
+address = "0xF0CD6dE01576bAe9b31C928890cFCEf3D540B99C"
+
+[[sources]]
+name = "sema_twink_old"
+address = "0x087c594c4BD62fd175e2749ba8F42007706D49d0"
+
+[[sources]]
+name = "nika_2"
+address = "0xf833eaa2481dD437084805e6e84efaDe4FEd377E"
 
 # Внешние адреса используются только при сверке коллов.
 [[call_observers]]

@@ -8,7 +8,7 @@ from .journal import Journal, prepare
 from .netting import pair_coin
 
 # Bump only when a cached book could yield a different result after replay.
-REPORT_VERSION = 7
+REPORT_VERSION = 9
 
 
 def split_flip(f):
@@ -48,7 +48,7 @@ def source_cycles(rows):
         yield current
 
 
-def match_cycles(cfg, journal: Journal):
+def match_cycles(cfg, journal: Journal, manual):
     sources = defaultdict(list)
     for (name, coin), rows in journal.fills.items():
         if name != cfg.hedge:
@@ -65,7 +65,7 @@ def match_cycles(cfg, journal: Journal):
 
     for coin in sorted({coin for _, coin in journal.fills}):
         hedge = journal.fills.get((cfg.hedge, coin), [])
-        rest = pair_coin(sources[coin], hedge, cfg.match_seconds * 1000)
+        rest = pair_coin(sources[coin], hedge, cfg.match_seconds * 1000, manual)
         cycles.extend(sources[coin])
         for receipt in rest:
             unallocated(receipt)["legs"].append(receipt)
@@ -113,14 +113,19 @@ def build(cfg, journal):
     """No I/O. Both offline rebuilds and online sync use this exact pipeline."""
     data = prepare({w.name: journal[w.name] for w in cfg.wallets})
     observed, stale = observer_data(cfg, journal, data.asof)
-    cycles = match_cycles(cfg, data)
+    manual = journal[cfg.hedge].get("manualCloses", {})
+    cycles = match_cycles(cfg, data, manual)
+    if manual:
+        applied = {m["b"] for c in cycles for m in c["matches"] if m.get("manual")}
+        for uid in manual.keys() - applied:
+            data.alerts.add(f"Не удалось подтвердить ручную привязку закрытия {uid}")
     finalize(cycles, data.gaps, data.alerts)
     fills = [f for group in data.fills.values() for f in group]
     funding = [p for group in data.payments.values() for p in group]
     check_allocations(fills, funding, cycles)
     return dict(
         version=REPORT_VERSION, asof=data.asof, hedge=cfg.hedge, network=cfg.network,
-        window=cfg.match_seconds, callLeader=cfg.call_leader, callExcluded=cfg.call_excluded,
+        manualCloses=manual, window=cfg.match_seconds, callGroups=cfg.groups, callExcluded=cfg.call_excluded,
         observerAddresses=cfg.observer_addresses, observerCycles=observed, observerStale=stale,
         gaps=sorted(data.gaps), recheck=sorted(data.recheck),
         wallets=cfg.accounts, cycles=cycles, alerts=sorted(data.alerts), marks=data.marks,
