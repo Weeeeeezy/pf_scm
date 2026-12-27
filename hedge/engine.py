@@ -125,7 +125,7 @@ class Engine:
             if self.cfg.margin_mode == "cross":
                 for coin, pos in hedge.positions.items():
                     if coin in self.api.markets and pos.size and pos.leverage and pos.leverage.mode != "cross":
-                        log.warning("%s · на B открыта Isolated · новые входы заблокированы", coin)
+                        log.info("%s · сохраняю настройки открытой позиции B · %s", coin, pos.leverage)
             self.display_settings(dex, source, hedge)
         self.ready = True
         log.info("Начальная сверка завершена. Отслеживаются только новые входы.")
@@ -234,21 +234,20 @@ class Engine:
             self.pending.pop(coin)
             self.reject(order, rejected)
 
-    def prepare_action(self, coin, source, hedge, order=None, book=None):
+    def prepare_action(self, coin, source, hedge, order=None, book=None, *, paper_position=None):
         """Recheck positions and settings before trading or updating margin alone."""
         s, h = source.get(coin), hedge.get(coin)
+        if not self.live and paper_position is not None:
+            h = paper_position
         dex = dex_of(coin)
         track = self.tracks[coin]
         outside = track.outside
         # Margin settings apply to the whole contract, including the initial lot.
         cross = self.cfg.margin_mode == "cross"
-        sync = (cross or not outside) and (order is None or not order.reduce_only)
-        if cross and h.size and getattr(h.leverage, "mode", None) != "cross":
-            if (order is None or not order.reduce_only or not track.overlay
-                    or order.change * track.overlay >= 0 or abs(order.change) > abs(track.overlay)):
-                raise Unsafe("На B уже есть позиция без подтверждённого Cross. Проверь режим B")
         if cross and order is None:
             return None
+        # Cross is an entry rule only. Never update settings on an open B lot.
+        sync = (not h.size if cross else not outside) and (order is None or not order.reduce_only)
         if self.unresolved and ((order and not order.reduce_only) or (sync and s.leverage != h.leverage)):
             raise Unsafe("Неясен результат ордера по " + ", ".join(sorted(self.unresolved))
                          + ". До ручной сверки увеличение и смена плеча отключены")
@@ -260,7 +259,7 @@ class Engine:
             if sync:
                 target = s.leverage
                 if cross:
-                    setting = h.leverage if h.size else self.margins.display_setting(self.cfg.hedge, coin, h)
+                    setting = h.leverage or self.margins.display_setting(self.cfg.hedge, coin, h)
                     target = self.margins.cross_target(coin, setting)
                 self.margins.align(coin, target, None)
             return order
@@ -324,7 +323,7 @@ class Engine:
                     continue
             if not self.live:
                 if h.size:
-                    self.margins.virtual[coin] = h.leverage
+                    self.margins.virtual.setdefault(coin, h.leverage)
                 mark = s.mark or h.mark or self.values.get(coin, ZERO)
                 virtual = h.size + track.overlay
                 h = Position(virtual, abs(virtual) * mark, self.margins.virtual.get(coin, h.leverage))
@@ -361,7 +360,7 @@ class Engine:
                 self.failures.pop(coin, None)
                 if s.size:
                     try:
-                        self.prepare_action(coin, source, hedge)
+                        self.prepare_action(coin, source, hedge, paper_position=h)
                     except Unsafe as error:
                         self.report(coin, f"дельта 0 · настройки не подтверждены · {error}", True)
                         continue
@@ -396,7 +395,7 @@ class Engine:
                 self.validate(dex, source, hedge)
                 fresh(book.time, now_ms())
                 order = plan(coin, self.api.markets[coin], s, h, book, track.overlay)
-                order = self.prepare_action(coin, source, hedge, order, book)
+                order = self.prepare_action(coin, source, hedge, order, book, paper_position=h)
             except Unsafe as error:
                 self.report(coin, f"{status} · ХЕДЖ НЕПОЛНЫЙ · {error}", True)
                 continue

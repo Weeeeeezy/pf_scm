@@ -80,7 +80,7 @@ def execute(mode):
     sources = "\n".join(f"A{i} · источник  {user}" for i, user in enumerate(cfg.sources, 1))
     triggers = ("TP/SL на B не копируются · выход по изменению суммарной позиции A"
                 if cfg.additional_sources else "Зеркала TP/SL · SL на A → TP на B, TP на A → SL на B")
-    margin = ("B · Cross с собственным плечом B · открытый Isolated блокирует новый вход"
+    margin = ("B · при входе с нуля Cross · у открытой позиции сохраняются режим и плечо B"
               if cfg.margin_mode == "cross" else "B · синхронизация с A без сторонней позиции")
     print(f"Сеть {cfg.network} · {'ТОРГОВЛЯ' if live else 'БЕЗ ОРДЕРОВ'}\n"
           f"{sources}\nB · хедж      {cfg.hedge}\n"

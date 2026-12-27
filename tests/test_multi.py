@@ -128,11 +128,39 @@ class MultiTests(unittest.TestCase):
         self.tick(1, -5, 0)
         self.assertEqual(self.changes(), [-1])
 
-    def test_existing_isolated_blocked(self):
+    def test_existing_isolated_overlay_preserves_settings_and_original_lot(self):
+        self.start(b="-1.62")
+        self.api.read_leverage = Mock(side_effect=AssertionError("B already open"))
+        self.api.validate_leverage = Mock(side_effect=Unsafe("onlyIsolated"))
+        self.tick("0.82", 0, "-1.62", ISOLATED)
+        self.tick("0.82", 0, "-2.44", ISOLATED)
+        self.tick(0, 0, "-2.44", ISOLATED)
+        self.tick(0, 0, "-1.62", ISOLATED)
+        self.assertEqual(self.changes(), [D("-0.82"), D("0.82")])
+        self.assertEqual(self.engine.tracks["SOL"].overlay, 0)
+        self.api.set_leverage.assert_not_called()
+        self.api.validate_leverage.assert_not_called()
+
+    def test_reversal_requires_confirmed_cross_only_after_flat(self):
         self.start(b=-1)
-        self.tick(2, 1, -1, ISOLATED)
-        self.tick(-1, 0, -1, ISOLATED)
-        self.assertFalse(self.changes())
+        self.api.read_leverage = Mock(return_value=ISOLATED)
+        self.tick(-3, 0, -1, ISOLATED)
+        self.assertTrue(self.api.sent[0].reduce_only)
+        self.api.set_leverage.assert_not_called()
+        self.tick(-3, 0, 0)
+        self.api.set_leverage.assert_called_once_with("SOL", Leverage("cross", 5))
+        self.assertEqual(self.changes(), [1])
+        self.api.read_leverage.return_value = Leverage("cross", 5)
+        self.tick(-3, 0, 0)
+        self.assertEqual(self.changes(), [1, 2])
+
+    def test_paper_reversal_from_isolated_keeps_virtual_cross(self):
+        self.engine = Engine(self.api, live=False)
+        self.start(b=-1)
+        for _ in range(3):
+            self.tick(-3, 0, -1, ISOLATED)
+        self.assertEqual(self.engine.tracks["SOL"].expected, 2)
+        self.assertEqual(self.engine.margins.virtual["SOL"], Leverage("cross", 5))
         self.api.set_leverage.assert_not_called()
 
     def test_incomplete_stale_or_changed_source_blocks_order(self):
