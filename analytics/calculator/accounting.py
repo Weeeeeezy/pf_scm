@@ -118,3 +118,21 @@ def compare_closed(book, contract):
             rows.append(dict(coin=coin, count=len(legs), tradeNet=flow-fees+funding[coin],
                              closedNet=closed-fees+funding[coin], difference=flow-closed))
     return rows
+
+
+def wallet_totals(book, cycles, source, missing):
+    """Offsets transfer value between sources but never enter actual account balances."""
+    fills, payments = defaultdict(list), defaultdict(list)
+    for cycle in cycles:
+        for leg in cycle["legs"]:
+            fills[leg["wallet"]].append(leg)
+        for payment in cycle["funding"]:
+            payments[payment["wallet"]].append(payment)
+    wallets = []
+    for wallet in book["wallets"]:
+        name = wallet["name"]
+        if source and name != source and not wallet["hedge"]:
+            continue
+        sums = total(fills[name], payments[name], book["marks"], name in missing)
+        wallets.append(dict(**wallet, **sums))
+    return wallets

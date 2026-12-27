@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { Paper, TableCell as Cell, TableRow as Row, ToggleButton, ToggleButtonGroup } from '@mui/material';
 import { ChevronRight } from 'lucide-react';
-import { Account, Amount, Empty, GridTable, Pager, PAGE_SIZE, PanelHead, Quantity } from '../parts.jsx';
+import { Account, Amount, Empty, GridTable, Pager, PanelHead, Quantity, useRowPage } from '../parts.jsx';
 import { MarginAfter } from '../margin.jsx';
 import { stamp } from '../format.js';
 import { Direction, PositionState } from './state.jsx';
 import { Details } from './details.jsx';
+import { lastIncrease, positionView } from './view.js';
 
 const titles = { overview: 'Результат по тикерам', mirrors: 'Зеркала по тикерам', other: 'Расхождения по тикерам' };
 
@@ -26,7 +27,7 @@ function Position({ cycle: c, showMatch, inspect }) {
     </Cell>
     <Cell align="right" data-label="Объём"><Quantity value={c.size} coin={c.coin} /></Cell>
     <Cell align="right" data-label="Маржа после входа">
-      <MarginAfter fill={c.legs.find(leg => leg.uid === c.lastIncrease)} />
+      <MarginAfter fill={lastIncrease(c)} />
     </Cell>
     <Cell align="right" className="gross" data-label="До затрат"><Amount value={c.gross} signed /></Cell>
     <Cell align="right" data-label="Комиссии"><Amount value={c.fees} /></Cell>
@@ -37,8 +38,7 @@ function Position({ cycle: c, showMatch, inspect }) {
 
 function ContractGroup({ coin, totals, rows, section, inspect, initial }) {
   const [expanded, setExpanded] = useState(initial);
-  const [page, setPage] = useState(1);
-  const current = Math.min(page, Math.ceil(rows.length / PAGE_SIZE) || 1);
+  const { pageRows, pager } = useRowPage(expanded ? rows : []);
   return <section>
     <button className="ticker-head" type="button" onClick={() => setExpanded(!expanded)}
       aria-expanded={expanded} aria-label={'Позиции по ' + coin}>
@@ -56,10 +56,10 @@ function ContractGroup({ coin, totals, rows, section, inspect, initial }) {
       </div>}
       <GridTable title={titles[section] + ' · ' + coin} className="position-list"
         columns={['Контракт', 'Счёт и адрес', 'Статус', 'Вход / выход · UTC', '>Объём', '>Маржа после входа', '>До затрат', '>Комиссии', '>Чистый PnL']}>
-        {rows.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE).map(c =>
+        {pageRows.map(c =>
           <Position key={c.id} cycle={c} showMatch={section !== 'mirrors'} inspect={() => inspect(c.id)} />)}
       </GridTable>
-      <Pager page={current} count={rows.length} setPage={setPage} />
+      <Pager {...pager} />
     </>}
   </section>;
 }
@@ -67,15 +67,9 @@ function ContractGroup({ coin, totals, rows, section, inspect, initial }) {
 export function Positions({ section, data }) {
   const [filter, setFilter] = useState('all');
   const [selected, setSelected] = useState(null);
-  const rows = data.cycles.filter(c => section === 'overview' || (c.status === 'MATCHED') === (section === 'mirrors'));
-  const visible = filter === 'all' ? rows : rows.filter(c =>
-    c.status !== 'UNASSIGNED' && (c.end == null) === (filter === 'open'));
-  const active = visible.find(c => c.id === selected);
-  const contracts = data.contracts.filter(market => market[section][filter]);
-  const byCoin = new Map(contracts.map(market => [market.coin, []]));
-  for (const row of visible) byCoin.get(row.coin)?.push(row);
+  const { groups, active } = positionView(data, section, filter, selected);
   return <Paper variant="outlined" className="panel positions">
-    <PanelHead title={titles[section]} count={contracts.length}>
+    <PanelHead title={titles[section]} count={groups.length}>
       <ToggleButtonGroup size="small" value={filter} exclusive aria-label="Статус позиции"
         onChange={(_, next) => { if (next) { setFilter(next); setSelected(null); } }}>
         <ToggleButton value="all">Все</ToggleButton>
@@ -83,9 +77,9 @@ export function Positions({ section, data }) {
         <ToggleButton value="closed">Закрытые</ToggleButton>
       </ToggleButtonGroup>
     </PanelHead>
-    {contracts.length ? contracts.map((market, i) => <ContractGroup key={filter + '/' + market.coin}
-      coin={market.coin} section={section} totals={market[section][filter]} rows={byCoin.get(market.coin)}
-      initial={i === 0} inspect={setSelected} />) : <Empty>По выбранным условиям позиций нет</Empty>}
+    {groups.length ? groups.map((group, i) => <ContractGroup key={filter + '/' + group.coin}
+      {...group} section={section} initial={i === 0} inspect={setSelected} />) :
+      <Empty>По выбранным условиям позиций нет</Empty>}
     {active && <Details cycle={active} hedge={data.hedge} close={() => setSelected(null)} />}
   </Paper>;
 }

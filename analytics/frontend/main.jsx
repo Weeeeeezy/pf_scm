@@ -4,12 +4,14 @@ import { Alert, AppBar, CssBaseline, StyledEngineProvider, Tab, Tabs, ThemeProvi
   createTheme } from '@mui/material';
 import { History, LayoutGrid, Link2, RadioTower, Unlink2, WalletCards, RefreshCw, ShieldCheck } from 'lucide-react';
 import { AccountsProvider, Empty } from './parts.jsx';
-import { Metrics, Chart, Costs, Results } from './summary.jsx';
+import { Metrics, Costs, Results } from './summary.jsx';
+import { Chart } from './chart.jsx';
 import { Positions } from './positions/index.jsx';
 import { Wallets } from './wallets.jsx';
 import { Calls } from './calls.jsx';
 import { Ledger } from './ledger.jsx';
-import { LivePositions, useBotStart } from './live.jsx';
+import { LivePositions } from './live.jsx';
+import { useBotStart } from './session.jsx';
 import { Filters, initialFilters } from './filters.jsx';
 import { useStatus, useReports } from './api.js';
 
@@ -64,7 +66,7 @@ function Report({ section, server, data, filters, reportUrl, saveBoundary }) {
   const mirrors = section === 'mirrors';
   const totals = mirrors ? data.mirrored : section === 'other' ? data.other : data.all;
   return <>
-    <Metrics section={section} data={data} />
+    <Metrics section={section} data={data} margin={totals.pumpMargin} />
     <Results totals={totals} />
     {section === 'wallets' && data.all.offset ? <Alert severity="info">
       Сводка учитывает взаимозачёт. В таблице по счетам показаны только исполнения и фандинг.

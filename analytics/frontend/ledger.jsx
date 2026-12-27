@@ -2,6 +2,7 @@ import { Button, Paper, Tab, Tabs, TableCell as Cell, TableRow as Row } from '@m
 import { Download } from 'lucide-react';
 import { Account, Amount, Empty, GridTable, Pager, Quantity } from './parts.jsx';
 import { Fills, Side, Time } from './fills.jsx';
+import { leverageLabel } from './format.js';
 
 const journals = { fills: 'Исполнения', orders: 'Ордера', funding: 'Фандинг', margins: 'Маржа' };
 
@@ -13,7 +14,7 @@ function Events({ rows, kind }) {
       <Cell><Time value={r.time} /></Cell><Cell><Account name={r.wallet} /></Cell>
       <Cell align="right"><Quantity value={r.size} coin={r.coin} signed /></Cell>
       <Cell align="right"><Amount value={r.mark} digits={10} /></Cell>
-      <Cell align="right">{r.leverage ? r.leverage + '×' : '—'}</Cell>
+      <Cell align="right">{leverageLabel(r.leverage)}</Cell>
       <Cell>{r.mode || '—'}</Cell>
       <Cell align="right"><Amount value={r.marginUsed} digits={8} /></Cell>
     </Row>)}

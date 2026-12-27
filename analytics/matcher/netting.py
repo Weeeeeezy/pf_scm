@@ -2,10 +2,11 @@
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from decimal import Decimal
-from itertools import combinations, groupby
+from itertools import combinations
 
 from ..events import ZERO
 from .allocation import allocate
+from .late_closes import settle_late_closes, settle_manual_closes
 
 
 def exact_group(candidates, remaining, amount):
@@ -151,64 +152,6 @@ class ContractMatcher:
         return True
 
 
-def closing_lots(cycles, order, remaining, window):
-    """Find a fully explained, delayed flattening of the dedicated B account.
-
-    Only reduce already assigned hedge lots. A new, unhedged addition on A
-    cannot claim a share of the old hedge. Never turn this into a timely match.
-    """
-    first, last = order[0], order[-1]
-    baseline = first["start"]
-    if (not baseline or last["start"] + last["qty"] != 0
-            or any(baseline * b["qty"] >= 0 for b in order)
-            or sum(b["qty"] for b in order) != -baseline):
-        return [], {}
-    candidates, limits = [], {}
-    for c in cycles:
-        if c["start"] > first["time"]:
-            continue
-        inventory = sum((x["qty"] for x in c["legs"] + c["offsets"]
-                         if x.get("wallet") != c["source"] and x["time"] <= first["time"]), ZERO)
-        if not inventory:
-            continue
-        if (inventory * baseline < 0 or c["ambiguous"] or c["end"] is None
-                or c["end"] > first["time"]):
-            return [], {}
-        needed = abs(inventory)
-        for a in reversed(c["legs"]):
-            if (a["wallet"] != c["source"] or a["qty"] * inventory <= 0
-                    or a["start"] * a["qty"] >= 0 or not remaining[a["uid"]]):
-                continue
-            if first["time"] - a["time"] <= window:
-                return [], {}
-            share = min(needed, remaining[a["uid"]])
-            limits[a["uid"]] = share
-            candidates.append((a, c))
-            needed -= share
-            if not needed:
-                break
-        if needed:
-            return [], {}
-    if sum(limits.values()) != abs(baseline):
-        return [], {}
-    return candidates, limits
-
-
-def settle_late_closes(cycles, unassigned, remaining, window):
-    rest = []
-    for _, receipts in groupby(unassigned, key=lambda b: b["oid"]):
-        order = list(receipts)
-        candidates, limits = closing_lots(cycles, order, remaining, window)
-        if not candidates:
-            rest.extend(order)
-            continue
-        for uid, q in limits.items():
-            remaining[uid] -= q
-        for b in order:
-            allocate(b, candidates, limits, late=True)
-    return rest
-
-
 def update_coverage(cycle):
     size = sum(abs(x["qty"]) for x in cycle["legs"] if x["wallet"] == cycle["source"])
     direct = sum((m["qty"] for m in cycle["matches"]), ZERO)
@@ -224,28 +167,6 @@ def update_coverage(cycle):
         cycle["status"] = "PARTIAL" if matched else "UNHEDGED"
 
 
-def manual_exit(matcher, source_uid, receipt):
-    """Use a confirmed late reduction only for a completely free, fully hedged source exit."""
-    for leg, cycle in matcher.legs:
-        if leg["uid"] != source_uid:
-            continue
-        qty = receipt["qty"]
-        if (cycle["ambiguous"] or cycle["end"] != leg["time"]
-                or leg["start"] + leg["qty"] != 0 or leg["qty"] != -qty
-                or matcher.remaining[source_uid] != abs(qty)
-                or receipt["time"] - leg["time"] <= matcher.window
-                or receipt["start"] * qty >= 0 or abs(receipt["start"]) < abs(qty)):
-            return False
-        # The source is flat. Its outstanding hedge must be exactly this receipt.
-        changes = cycle["legs"] + cycle["offsets"]
-        if any(f["time"] > receipt["time"] for f in changes) or sum(f["qty"] for f in changes) != -qty:
-            return False
-        allocate(receipt, [(leg, cycle)], matcher.remaining, late=True)
-        cycle["matches"][-1]["manual"] = True
-        return True
-    return False
-
-
 def pair_coin(cycles, hedge, window, manual=None):
     """Match timely fills, offset remaining sources, then check for late hedge closures."""
     matcher = ContractMatcher(cycles, hedge, window)
@@ -255,8 +176,8 @@ def pair_coin(cycles, hedge, window, manual=None):
             unassigned.append(receipt)
     matcher.offset_sources(matcher.legs)
     rest = settle_late_closes(cycles, unassigned, matcher.remaining, window)
-    if manual:
-        rest = [b for b in rest if b["uid"] not in manual or not manual_exit(matcher, manual[b["uid"]], b)]
+    if manual and rest:
+        rest = settle_manual_closes(matcher, rest, manual)
     for cycle in cycles:
         update_coverage(cycle)
     return rest

@@ -5,6 +5,7 @@ from decimal import Decimal as D
 
 from ..events import ZERO
 from ..margins import entry_margin
+from .accounting import portfolio
 from .history import during
 
 
@@ -110,3 +111,26 @@ def call_report(book, source=None, coin=None, since=None, until=None):
     return dict(leader=single["leader"] if single else None, excluded=book["callExcluded"],
                 comparison=single["comparison"] if single else None, groups=groups,
                 rows=rows, wallets=by_account(rows), **totals(rows))
+
+
+def call_portfolio(book, calls, by_id):
+    """Count each position once even if multiple increases match different windows.
+
+    by_id covers the visible position table. A matching increase may belong to a
+    position opened before the date filter, so use the full book for its PnL.
+    """
+    if not calls:
+        return None
+    leaders = {r["position"]: r["leader"] for r in calls["rows"]}
+    for uid, detail in by_id.items():
+        detail["called"] = uid in leaders
+    positions = []
+    grouped = defaultdict(list)
+    for cycle in book["cycles"]:
+        leader = leaders.get(cycle["id"])
+        if leader is not None:
+            positions.append(cycle)
+            grouped[leader].append(cycle)
+    for group in calls["groups"]:
+        group["callPositions"] = portfolio(grouped[group["leader"]], book, by_id)
+    return portfolio(positions, book, by_id)

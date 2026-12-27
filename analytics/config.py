@@ -31,7 +31,6 @@ class Config:
     refresh_seconds: int = 60
     call_leader: str | None = None
     observers: tuple[Wallet, ...] = ()  # Never take part in PnL, hedging or live positions.
-
     call_groups: tuple[CallGroup, ...] = ()
 
     def __post_init__(self):
@@ -110,44 +109,56 @@ def _call_groups(raw):
     return tuple(groups)
 
 
+def _wallet(row, role):
+    fields = {"address", "name"}
+    allowed = fields | {"exclude_from_calls"} if role == "source" else fields
+    if not isinstance(row, dict) or not fields <= row.keys() <= allowed:
+        raise ValueError("Проверь поля счёта в config.toml. Обязательны name и address.")
+    excluded = row.get("exclude_from_calls", False)
+    if not isinstance(excluded, bool):
+        raise ValueError("Для exclude_from_calls укажи true или false.")
+    addr, name = str(row["address"]).lower(), str(row["name"]).strip()
+    if not re.fullmatch("0x[0-9a-f]{40}", addr) or not int(addr, 16):
+        raise ValueError("Нужен публичный адрес 0x и 40 шестнадцатеричных цифр.")
+    if not name or len(name) > 40 or not name.isprintable():
+        raise ValueError("Некорректное имя счёта.")
+    return Wallet(name=name, address=addr, hedge=role == "hedge", display_address=row["address"],
+                  exclude_from_calls=excluded)
+
+
+def _accounts(raw):
+    sources = raw.get("sources")
+    if not isinstance(sources, list) or not sources:
+        raise ValueError("Нужен хотя бы один источник.")
+    external = raw.get("call_observers", [])
+    if not isinstance(external, list):
+        raise ValueError("Для каждого внешнего адреса нужен блок [[call_observers]].")
+    hedge = _wallet(raw.get("hedge"), "hedge")
+    wallets = (hedge, *(_wallet(row, "source") for row in sources))
+    observers = tuple(_wallet(row, "observer") for row in external)
+    accounts = wallets + observers
+    if (len({w.address for w in accounts}) != len(accounts)
+            or len({w.name.casefold() for w in accounts}) != len(accounts)):
+        raise ValueError("Адреса и имена должны быть уникальными.")
+    return wallets, observers
+
+
 def load_config(path=ROOT / "config.toml"):
     with Path(path).open("rb") as f:
         raw = tomllib.load(f)
     if raw.get("network") not in ("mainnet", "testnet"):
         raise ValueError("Укажи сеть mainnet или testnet.")
-    if not isinstance(raw.get("sources"), list) or not raw["sources"]:
-        raise ValueError("Нужен хотя бы один источник.")
-    observers = raw.get("call_observers", [])
-    if not isinstance(observers, list):
-        raise ValueError("Для каждого внешнего адреса нужен блок [[call_observers]].")
-    own_count = 1 + len(raw["sources"])
-    wallets = []
-    for i, row in enumerate([raw.get("hedge"), *raw["sources"], *observers]):
-        fields = {"address", "name"}
-        allowed = fields | ({"exclude_from_calls"} if 0 < i < own_count else set())
-        if not isinstance(row, dict) or not fields <= row.keys() <= allowed:
-            raise ValueError("Проверь поля счёта в config.toml. Обязательны name и address.")
-        excluded = row.get("exclude_from_calls", False)
-        if not isinstance(excluded, bool):
-            raise ValueError("Для exclude_from_calls укажи true или false.")
-        addr, name = str(row["address"]).lower(), str(row["name"]).strip()
-        if not re.fullmatch("0x[0-9a-f]{40}", addr) or not int(addr, 16):
-            raise ValueError("Нужен публичный адрес 0x и 40 шестнадцатеричных цифр.")
-        if not name or len(name) > 40 or not name.isprintable():
-            raise ValueError("Некорректное имя счёта.")
-        if any(w.address == addr or w.name.casefold() == name.casefold() for w in wallets):
-            raise ValueError("Адреса и имена должны быть уникальными.")
-        wallets.append(Wallet(name, addr, i == 0, row["address"], excluded))
+    wallets, observers = _accounts(raw)
     match, refresh = raw.get("match_seconds", 30), raw.get("refresh_seconds", 60)
     if type(match) is not int or not 1 <= match <= 300:
         raise ValueError("match_seconds должен быть от 1 до 300.")
     if type(refresh) is not int or refresh < 30:
         raise ValueError("refresh_seconds должен быть не меньше 30.")
-    wallets, observers = tuple(wallets[:own_count]), tuple(wallets[own_count:])
     leader = raw.get("call_leader")
     if leader is not None and leader not in [w.name for w in wallets if not w.hedge]:
         raise ValueError("call_leader должен совпадать с именем одного из источников Pump.fun.")
     groups = _call_groups(raw["call_groups"]) if "call_groups" in raw else ()
     if observers and not (leader or groups):
         raise ValueError("Для сверки с внешними адресами укажите коллера.")
-    return Config(raw["network"], wallets, match, refresh, leader, observers, groups)
+    return Config(network=raw["network"], wallets=wallets, match_seconds=match, refresh_seconds=refresh,
+                  call_leader=leader, observers=observers, call_groups=groups)

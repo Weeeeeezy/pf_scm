@@ -1,20 +1,18 @@
-import { useState } from 'react';
 import { Alert, Paper, TableCell as Cell, TableRow as Row, ToggleButton, ToggleButtonGroup } from '@mui/material';
 import { Calculator, CircleCheck, Layers, RadioTower } from 'lucide-react';
-import { Account, Amount, Empty, GridTable, Pager, PAGE_SIZE, PanelHead, Quantity } from './parts.jsx';
+import { Account, Amount, Empty, GridTable, Pager, PanelHead, Quantity, useRowPage } from './parts.jsx';
 import { Metric, Results } from './summary.jsx';
 import { CallTotal, MarginValue } from './margin.jsx';
 import { Time } from './fills.jsx';
-import { stamp } from './format.js';
+import { leverageLabel, stamp } from './format.js';
 import { callView } from './call-view.js';
 
 function CallEntries({ rows, title }) {
-  const [page, setPage] = useState(1);
-  const current = Math.min(page, Math.ceil(rows.length / PAGE_SIZE) || 1);
+  const { pageRows, pager } = useRowPage(rows);
   return <>
     <GridTable title={title} columns={['Время UTC', 'Счёт и адрес', 'Коллер и позиция',
       'Действие', '>Объём', '>Цена', '>Плечо', '>Вклад в маржу']}>
-      {rows.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE).map(r =>
+      {pageRows.map(r =>
         <Row key={r.id}>
           <Cell><Time value={r.time} /></Cell>
           <Cell><Account name={r.source} /></Cell>
@@ -24,29 +22,29 @@ function CallEntries({ rows, title }) {
           <Cell>{r.addition ? 'Добор' : 'Вход'}</Cell>
           <Cell align="right"><Quantity value={Math.abs(+r.qty)} coin={r.coin} /></Cell>
           <Cell align="right"><Amount value={r.price} digits={10} /></Cell>
-          <Cell align="right">{r.leverage ? (r.historicalEstimate ? '≈ ' : '') + r.leverage + '×' : '—'}</Cell>
+          <Cell align="right">{leverageLabel(r.leverage, r.historicalEstimate)}</Cell>
           <Cell align="right"><MarginValue value={r.margin} kind={r.basis} detailed
             hint={r.basis === 'actual' ? 'Снимок биржи · ' + stamp(r.marginTime, true) + ' UTC'
               : r.basis === 'estimated' ? 'Прирост объёма × цена исполнения / плечо' : 'Нет данных о плече'} /></Cell>
         </Row>)}
     </GridTable>
-    <Pager page={current} count={rows.length} setPage={setPage} />
+    <Pager {...pager} />
   </>;
 }
 
-function TailComparison({ calls }) {
-  const comparison = calls.comparison;
+function TailComparison({ group }) {
+  const comparison = group.comparison;
   if (!comparison) return null;
   const { wallets, rows, accountCount, stale, missing } = comparison;
   return <Paper variant="outlined" className="panel">
     <div className="tail-summary">
       <div className="tail-heading">
-        <h2>Сверка Tail Vol. · {calls.leader}</h2>
+        <h2>Сверка Tail Vol. · {group.leader}</h2>
         <small>Счетов · {accountCount}</small>
       </div>
       <div className="tail-value">
         <small>Маржа группы</small>
-        <b><CallTotal item={calls} /></b>
+        <b><CallTotal item={group} /></b>
       </div>
       <div className="tail-wallets">
         {wallets.map(w => <div key={w.name}>
@@ -131,7 +129,7 @@ export function Calls({ calls, totals, leader, onLeaderChange }) {
     {summary.missing > 0 && <Alert severity="warning">Для части исполнений нет плеча или снимка.
       Полная сумма недоступна. Пропущено · {summary.missing}</Alert>}
     {summary.fills > 0 && <Results totals={view.totals} calls />}
-    {groups.map(group => <TailComparison key={group.leader} calls={group} />)}
+    {groups.map(group => <TailComparison key={group.leader} group={group} />)}
     {wallets.length > 0 && <Paper variant="outlined" className="panel">
         <PanelHead title="Маржа по счетам" count={wallets.length} />
         <GridTable title="Вклад счетов в коллы" columns={['Тейлер и адрес', 'Коллер', '>Позиции', '>Исполнения',

@@ -82,7 +82,17 @@ export function GridTable({ title, columns, children, className = '' }) {
   </TableContainer>;
 }
 
-export const PAGE_SIZE = 50;
+const PAGE_SIZE = 50;
+
+// Local tables receive all rows. The ledger gets one page at a time from the server.
+export function useRowPage(rows) {
+  const [requested, setPage] = useState(1);
+  const page = Math.min(requested, Math.ceil(rows.length / PAGE_SIZE) || 1);
+  return {
+    pageRows: rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE),
+    pager: { page, count: rows.length, setPage },
+  };
+}
 
 export function Pager({ count, page, setPage }) {
   if (count <= PAGE_SIZE) return null;

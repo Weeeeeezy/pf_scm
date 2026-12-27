@@ -24,6 +24,10 @@ export const shorten = address => address ? address.slice(0, 8) + '…' + addres
 export const addressLabel = (name, address) => [name, shorten(address)].filter(Boolean).join(' · ');
 export const tone = value => value > 0 ? 'gain' : value < 0 ? 'loss' : '';
 
+export function leverageLabel(value, estimated = false) {
+  return value ? (estimated ? '≈ ' : '') + value + '×' : '—';
+}
+
 export function parseStart(text, asof) {
   const ms = Date.parse(text + 'Z');
   return ms > 0 && ms <= asof && new Date(ms).toISOString().startsWith(text) ? ms : null;

@@ -1,75 +1,15 @@
-"""Fresh, independent exchange positions. No inferred fills or order placement."""
+"""Receive live events, track freshness, buffer receipts and wake the journal worker."""
 from concurrent.futures import ThreadPoolExecutor
 import logging
 from threading import Lock
 from time import monotonic
 
 from . import database
-from .events import ZERO, account_snapshot, event_id, number
+from .balance import compare
+from .events import account_snapshot, event_id
 
 log = logging.getLogger("uvicorn.error")
 MAX_AGE = 12
-MAX_SKEW_MS = 5000
-
-
-def _hedge_liquidation(hedge):
-    # Both prices must be from the same Hyper snapshot, even if a source tick is newer.
-    mark = number(hedge["mark"])
-    price = hedge.get("liquidationPx")
-    distance = None
-    if price is not None:
-        gap = mark - number(price) if number(hedge["size"]) > 0 else number(price) - mark
-        distance = max(ZERO, gap) * 100 / mark
-    return dict(mark=mark, price=price, distancePct=distance, time=hedge["time"])
-
-
-def compare(cfg, snapshots, fresh, *, hedge_fresh=False):
-    """Compare signed lots by coin, including orphan hedges. No offset across coins."""
-    stamps = [s[0] for s in snapshots.values()]
-    complete = all(w.name in snapshots for w in cfg.wallets)
-    valid = bool(fresh and complete and max(stamps) - min(stamps) <= MAX_SKEW_MS)
-    coins = sorted({coin for _, positions in snapshots.values() for coin in positions})
-    rows = []
-    margins = {False: ZERO, True: ZERO}
-    for coin in coins:
-        legs = []
-        for w in cfg.wallets:
-            t, positions = snapshots.get(w.name, (None, {}))
-            if coin not in positions:
-                continue
-            p = positions[coin]
-            margin = p.get("marginUsed")
-            if margin is None:
-                margins[w.hedge] = None
-            elif margins[w.hedge] is not None:
-                margins[w.hedge] += number(margin)
-            legs.append(dict(wallet=w.name, hedge=w.hedge, time=t, **p))
-        sources = [p for p in legs if not p["hedge"]]
-        hedge = next((p for p in legs if p["hedge"]), None)
-        a = sum((number(p["size"]) for p in sources), ZERO)
-        b = number(hedge["size"]) if hedge else ZERO
-        delta = a + b
-        mark = number(max(legs, key=lambda x: x["time"])["mark"])
-        offset = sum((abs(number(p["size"])) for p in sources), ZERO) > abs(a)
-        if not valid:
-            status = "STALE"
-        elif not delta:
-            status = "OFFSET" if offset else "BALANCED"
-        elif not a:
-            status = "EXTRA"
-        elif not b:
-            status = "MISSING"
-        elif a * b > 0:
-            status = "SAME_SIDE"
-        else:
-            status = "SHORTFALL" if abs(a) > abs(b) else "EXCESS"
-        rows.append(dict(coin=coin, sourceSize=a, hedgeSize=b, target=-a, status=status,
-            delta=delta if valid else None, exposure=abs(delta)*mark if valid else None,
-            hedgeLiquidation=_hedge_liquidation(hedge) if hedge and (valid or hedge_fresh) else None,
-            mark=mark, offset=offset, legs=legs))
-    return dict(asof=min(stamps, default=None), fresh=valid, complete=complete, rows=rows,
-                pumpMargin=margins[False] if complete else None,
-                hedgeMargin=margins[True] if complete else None)
 
 
 def settings(positions):

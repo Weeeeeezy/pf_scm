@@ -6,6 +6,7 @@ import { Fills, Time } from '../fills.jsx';
 import { MarginAfter } from '../margin.jsx';
 import { number, stamp } from '../format.js';
 import { Direction, PositionState } from './state.jsx';
+import { lastIncrease } from './view.js';
 
 function Pairs({ cycle }) {
   return <GridTable title="Сопоставления" columns={['Время входа / выхода', '>Объём Pump.fun',
@@ -26,7 +27,7 @@ function Pairs({ cycle }) {
 
 export function Details({ cycle: c, hedge, close }) {
   const [view, setView] = useState(c.pairs.length ? 'pairs' : 'fills');
-  const last = c.legs.find(leg => leg.uid === c.lastIncrease);
+  const last = lastIncrease(c);
   const paired = view === 'pairs' && c.pairs.length > 0;
   return <Drawer anchor="right" open onClose={close} className="details"
     slotProps={{ paper: { role: 'dialog', 'aria-label': 'Детали позиции' } }}>

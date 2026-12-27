@@ -109,6 +109,13 @@ def observer_data(cfg, journal, asof):
     return cycles, stale
 
 
+def book_settings(cfg, manual):
+    """These inputs must match before a stored report can be reused."""
+    return dict(version=REPORT_VERSION, network=cfg.network, hedge=cfg.hedge, wallets=cfg.accounts,
+                window=cfg.match_seconds, manualCloses=manual, callGroups=cfg.groups,
+                callExcluded=cfg.call_excluded, observerAddresses=cfg.observer_addresses)
+
+
 def build(cfg, journal):
     """No I/O. Both offline rebuilds and online sync use this exact pipeline."""
     data = prepare({w.name: journal[w.name] for w in cfg.wallets})
@@ -124,10 +131,8 @@ def build(cfg, journal):
     funding = [p for group in data.payments.values() for p in group]
     check_allocations(fills, funding, cycles)
     return dict(
-        version=REPORT_VERSION, asof=data.asof, hedge=cfg.hedge, network=cfg.network,
-        manualCloses=manual, window=cfg.match_seconds, callGroups=cfg.groups, callExcluded=cfg.call_excluded,
-        observerAddresses=cfg.observer_addresses, observerCycles=observed, observerStale=stale,
+        **book_settings(cfg, manual), asof=data.asof, observerCycles=observed, observerStale=stale,
         gaps=sorted(data.gaps), recheck=sorted(data.recheck),
-        wallets=cfg.accounts, cycles=cycles, alerts=sorted(data.alerts), marks=data.marks,
+        cycles=cycles, alerts=sorted(data.alerts), marks=data.marks,
         fills=fills, orders=data.orders, funding=funding,
     )

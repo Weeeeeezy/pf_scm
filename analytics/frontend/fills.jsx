@@ -1,7 +1,7 @@
 import { TableCell as Cell, TableRow as Row } from '@mui/material';
 import { Account, Amount, GridTable, Quantity } from './parts.jsx';
 import { MarginAfter } from './margin.jsx';
-import { stamp } from './format.js';
+import { leverageLabel, stamp } from './format.js';
 
 export function Time({ value, precise = true }) {
   const [date, time] = stamp(value, precise).split(' · ');
@@ -24,7 +24,7 @@ export function Fills({ rows }) {
       <Cell align="right"><Amount value={r.price} digits={10} /></Cell>
       <Cell align="right" title={r.leverageTime
         ? (r.leverageFromAction ? 'Смена плеча ' : 'Снимок ') + stamp(r.leverageTime, true) + ' UTC' : ''}>
-        {r.leverage ? (r.historicalEstimate ? '≈ ' : '') + r.leverage + '×' : '—'}</Cell>
+        {leverageLabel(r.leverage, r.historicalEstimate)}</Cell>
       <Cell align="right"><MarginAfter fill={r} detailed showLeverage={false} /></Cell>
       <Cell align="right"><Amount value={r.fee} unit={r.token} digits={8} /></Cell>
       <Cell align="right"><Amount value={r.builder} unit={r.token} digits={8} /></Cell>

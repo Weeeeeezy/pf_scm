@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addressLabel, liquidationLabel, number, parseStart, sessionFor, stamp } from './format.js';
+import { addressLabel, leverageLabel, liquidationLabel, number, parseStart, sessionFor, stamp } from './format.js';
+
+test('only an estimated leverage with a known value gets an approximation sign', () => {
+  assert.equal(leverageLabel(10), '10×');
+  assert.equal(leverageLabel('10', true), '≈ 10×');
+  assert.equal(leverageLabel(null, true), '—');
+});
 
 test('bot boundary uses exchange UTC, rejects impossible and future dates', () => {
   const time = Date.parse('2026-12-27T22:32:37.222Z');
