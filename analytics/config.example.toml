@@ -1,0 +1,13 @@
+# Скопируйте в config.toml и заполните публичные адреса. Ключи не нужны.
+network = "mainnet"
+match_seconds = 30
+refresh_seconds = 60
+
+[hedge]
+name = "Hyper"
+address = ""
+
+# Добавьте по одному блоку [[sources]] на каждый счёт Pump.fun.
+[[sources]]
+name = "Pump1"
+address = ""

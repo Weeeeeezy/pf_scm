@@ -1,0 +1,398 @@
+@font-face {
+  font-family: Roboto; font-style: normal; font-display: swap; font-weight: 400;
+  src: url("./fonts/roboto-latin-400-normal.woff2") format("woff2");
+  unicode-range: U+0000-024F, U+2000-206F, U+20AC, U+2116, U+2190-21FF, U+2212;
+}
+@font-face {
+  font-family: Roboto; font-style: normal; font-display: swap; font-weight: 500;
+  src: url("./fonts/roboto-latin-500-normal.woff2") format("woff2");
+  unicode-range: U+0000-024F, U+2000-206F, U+20AC, U+2116, U+2190-21FF, U+2212;
+}
+@font-face {
+  font-family: Roboto; font-style: normal; font-display: swap; font-weight: 700;
+  src: url("./fonts/roboto-latin-700-normal.woff2") format("woff2");
+  unicode-range: U+0000-024F, U+2000-206F, U+20AC, U+2116, U+2190-21FF, U+2212;
+}
+@font-face {
+  font-family: Roboto; font-style: normal; font-display: swap; font-weight: 400;
+  src: url("./fonts/roboto-cyrillic-400-normal.woff2") format("woff2");
+  unicode-range: U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+  font-family: Roboto; font-style: normal; font-display: swap; font-weight: 500;
+  src: url("./fonts/roboto-cyrillic-500-normal.woff2") format("woff2");
+  unicode-range: U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+@font-face {
+  font-family: Roboto; font-style: normal; font-display: swap; font-weight: 700;
+  src: url("./fonts/roboto-cyrillic-700-normal.woff2") format("woff2");
+  unicode-range: U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
+
+:root {
+  --bg: #0b0e15; --paper: #131823; --border: #282f3e; --muted: #9da9c0;
+  --text: #f1f3fb; --violet: #b6a8ff; --mint: #55e0bc; --red: #ff8296;
+  --head: #191f2c; --gap: 16px; --pad: 22px;
+  font-synthesis: none; color-scheme: dark;
+}
+body {font: 14px/1.45 Roboto,"Segoe UI",sans-serif; font-variant-numeric: tabular-nums; background: var(--bg)}
+h1,h2,p {margin: 0}
+h1 {font-size: 30px; letter-spacing: -.75px; line-height: 1.15}
+h2 {font-size: 17px; line-height: 1.3; font-weight: 500; letter-spacing: -.17px}
+a {color: inherit; text-decoration: none}
+button {font: inherit}
+b {font-weight: 500}
+small,.hint {font-size: 12.5px; line-height: 1.45; color: var(--muted)}
+code {font: 12px/1.5 Consolas, "SFMono-Regular", monospace}
+.gain {color: var(--mint)}
+.loss {color: var(--red)}
+.subtle {color: var(--muted)}
+:focus-visible {outline: 2px solid var(--violet); outline-offset: 3px}
+.MuiAlert-message {white-space: pre-line; overflow-wrap: anywhere}
+.MuiTooltip-tooltip {overflow-wrap: anywhere; font-size: 12px}
+.wrap {width: min(1440px, 93%); margin: 0 auto}
+.top {border-bottom: 1px solid var(--border); background: #10141e}
+.bar,.brand,.status,.intro,.filters,.filter-label,.timestamp,.dates,footer,footer span,
+.panel-head,.metric-name,.legend,.journal-head,.journal-head>div:not(.MuiTabs-root),
+.address-pair,.detail-period,.detail-title,.identity,.journal-sums {display: flex; align-items: center}
+.bar {gap: clamp(24px, 4vw, 64px); min-height: 66px}
+.brand {gap: 9px; font-size: 23px; font-weight: 700; letter-spacing: -.7px}
+.navigation .MuiTab-root {padding: 0 16px; min-height: 66px; min-width: 0; font-size: 14px; color: var(--muted)}
+.navigation .MuiTab-root:hover {color: var(--text)}
+.navigation .MuiTab-root.Mui-selected {color: var(--violet)}
+.navigation .MuiTabs-indicator {height: 3px; border-radius: 4px 4px 0 0}
+.status {margin-left: auto; font-size: 12px; color: var(--muted); gap: 18px; white-space: nowrap}
+.online {display: inline-flex; align-items: center; gap: 9px; color: var(--mint)}
+.online.issue {color: #ffc687}
+.online.offline {color: var(--muted)}
+.online i,.live-chip i {width: 6px; height: 6px; background: currentColor; border-radius: 50%}
+.online i {box-shadow: 0 0 0 4px #52edbe13}
+main.wrap {display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); padding: 28px 0 22px}
+.intro {justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 6px}
+.timestamp {margin-top: 6px; gap: 7px; color: var(--muted); font-size: 12.5px}
+.spinning {animation: turn 1.6s linear infinite}
+@keyframes turn {to {transform: rotate(360deg)}}
+.filters {gap: 9px; flex-wrap: wrap; justify-content: flex-end; max-width: 100%}
+.filter {background: var(--paper); border-radius: 9px; font-size: 13px; min-height: 39px; max-width: 100%}
+.filter-label {gap: 9px; white-space: nowrap}
+.filter .MuiSelect-select {padding: 8px 14px}
+.filter-label svg {color: var(--muted); flex-shrink: 0}
+.filter svg.MuiSelect-icon {width: 16px; height: 16px; top: calc(50% - 8px); right: 10px; color: var(--muted)}
+.filter .MuiOutlinedInput-notchedOutline,.dates fieldset {border-color: #333c4f}
+.choice {font-size: 14px; flex-direction: column; align-items: flex-start; padding: 9px 16px}
+.choice code {white-space: normal; color: var(--muted); font-size: 11.5px; overflow-wrap: anywhere}
+.dates {gap: 8px; justify-content: flex-end; flex-basis: 100%; margin-top: 5px}
+.dates input {font-size: 13px}
+footer {justify-content: space-between; flex-wrap: wrap; color: var(--muted); font-size: 12px; gap: 8px; padding: 4px 2px}
+footer span {gap: 6px}
+
+/* Summary and chart */
+.metrics,.analysis {display: grid; gap: var(--gap); min-width: 0}
+.metrics {grid-template-columns: repeat(5, minmax(0, 1fr))}
+.metric,.panel {border-color: var(--border); background: var(--paper); border-radius: 15px; min-width: 0; overflow: hidden}
+.metric {display: flex; flex-direction: column; gap: 9px; padding: 17px var(--pad) 16px}
+.metrics>.metric:first-child {background: linear-gradient(115deg,#222240,#181d2b 95%); border-color: #3e3a65}
+.margin-card .metric {height: 100%; cursor: help}
+.metric-name {font-size: 13.5px; font-weight: 500; gap: 9px; color: #c4cce0}
+.metric-name svg {color: var(--violet); flex-shrink: 0}
+.metric-value {font-size: clamp(21px, 1.85vw, 29px); line-height: 1.2; letter-spacing: -.55px; font-weight: 500}
+.amount {white-space: nowrap; font-variant-numeric: tabular-nums}
+.unit {font-size: .86em; color: var(--muted); font-weight: 400; letter-spacing: 0}
+.metric-value .amount {white-space: normal; overflow-wrap: anywhere}
+.metric-value .unit {font-size: .51em; font-weight: 500; margin-left: .14em}
+.metric .hint {margin-top: auto}
+.hint .unit {font-size: .92em}
+.of {color: var(--muted); font-size: .78em}
+.analysis {grid-template-columns: minmax(0, 1.95fr) minmax(352px, 1fr)}
+.panel-head {justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 18px var(--pad)}
+.panel-head h2 {display: flex; gap: 10px; align-items: center}
+.panel-head .count {background: #292e42; color: #c6cae1; display: inline-block; font-size: 12px; line-height: 22px;
+  padding: 0 7px; min-width: 22px; text-align: center; border-radius: 7px}
+.graph .panel-head {padding-bottom: 4px}
+.graph>.hint {padding-inline: var(--pad)}
+.legend {color: var(--violet); gap: 7px; font-size: 12px; font-weight: 500}
+.plot {margin: 10px var(--pad) 16px 10px; position: relative; font-size: 11.5px}
+.plot svg {display: block; overflow: visible}
+.plot text {fill: var(--muted)}
+.plot .guide {stroke: #30384a; stroke-dasharray: 4 5}
+.plot circle {cursor: crosshair}
+.chart-tip {position: absolute; width: min(245px, 100%); background: #202636; border: 1px solid #39425a;
+  border-radius: 10px; padding: 10px 12px; font-size: 12px; box-shadow: 0 4px 18px #0005; pointer-events: none}
+.chart-tip small {display: block; margin: 2px 0 6px; overflow-wrap: anywhere}
+.chart-tip div {display: flex; justify-content: space-between; align-items: center; gap: 4px}
+.empty {min-height: 154px; padding: 20px; color: var(--muted); display: grid; place-content: center;
+  justify-items: center; text-align: center; gap: 12px}
+.graph .empty {min-height: 205px}
+.costs {display: flex; flex-direction: column}
+.fee-lines {display: flex; flex-direction: column; gap: 11px; flex-grow: 1; justify-content: space-between;
+  padding: 0 var(--pad) 18px; font-size: 13px}
+.fee-lines>div {display: flex; justify-content: space-between; gap: 12px; align-items: baseline}
+.fee-lines>div>span:first-child:not(.amount) {color: #b3bed1}
+.swatch {display: inline-block; height: 8px; width: 8px; border-radius: 3px; background: #a398ff; margin-right: 8px}
+.swatch.b {background: var(--mint)}
+.fee-meter {background: var(--mint); height: 6px; border-radius: 6px; overflow: hidden}
+.fee-meter>i {display: block; height: 100%; background: #a398ff; box-shadow: 2px 0 var(--paper)}
+.fee-total {border-top: 1px solid var(--border); padding-top: 12px; font-size: 15px; font-weight: 500}
+.fee-lines .hint {font-size: 12px}
+
+/* Exchange snapshots are independent of historical filters. */
+.live-head,.live-head h2,.live-totals,.live-extra,.market,.market>span,.live-target {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap}
+.live-head {padding: 14px var(--pad); justify-content: space-between}
+.live-head>div:first-child {display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 16px}
+.live-totals {gap: 5px 20px; font-size: 13px; color: var(--muted)}
+.live-totals .amount {color: var(--text); font-weight: 500; margin-left: 4px}
+.live-line,.live-leg {width: 100%; display: grid; align-items: center; gap: 8px 18px; padding: 11px var(--pad);
+  text-align: left; font-size: 14px; background: none; border: 0; border-top: 1px solid var(--border); color: var(--text)}
+.live-line {grid-template-columns: 1.4fr 1fr 1fr 1.3fr 1.15fr; cursor: pointer}
+.live-line:focus-visible {outline-offset: -3px}
+.live-line:hover {background: #ffffff06}
+.delta-alert .live-line {background: #38272780; border-top-color: #694247}
+.delta-alert .live-line:hover {background: #462e2e99}
+.delta-alert .market>span {color: #ffad95; font-weight: 500}
+.live-line small,.live-leg small {display: block; font-size: 12px; margin-bottom: 2px}
+.market {gap: 9px 14px}
+.market b {font-weight: 700}
+.market>span,.live-extra {font-size: 12.5px; gap: 5px}
+.live-extra {justify-content: flex-end; color: var(--muted); flex-wrap: nowrap}
+.live-extra svg {flex-shrink: 0}
+.caution {color: #ffc284}
+.live-target,.no-live {padding: 10px var(--pad); color: var(--muted); font-size: 13px}
+.live-target .amount {margin-left: 6px}
+.live-legs {background: #101520}
+.live-leg {grid-template-columns: 2fr 1fr 1fr 1fr}
+.session {border-top: 1px solid var(--border); background: #101520}
+.session-head,.session-head>span,.ticker-name {display: flex; align-items: center; gap: 8px}
+.session-head {padding: 5px var(--pad); flex-wrap: wrap; gap: 3px 14px; color: var(--muted); font-size: 13px}
+.session-head .MuiButton-root {margin-left: auto}
+.session-line,.ticker-head {display: grid; align-items: center; gap: 9px 16px; padding: 12px var(--pad);
+  grid-template-columns: 1.65fr 1fr 1fr 1.1fr 1fr; border-top: 1px solid var(--border)}
+.session-line small,.ticker-head small,.share {display: block; font-size: 12px; font-weight: 400}
+.ticker-head {width: 100%; text-align: right; cursor: pointer; background: #181e2c; color: inherit;
+  border: none; border-top: 1px solid #323b50; font-size: 15px; font-weight: 500}
+.ticker-head:hover {background: #1d2535}
+.ticker-head:focus-visible {outline-offset: -3px}
+.ticker-head[aria-expanded=true] svg {transform: rotate(90deg)}
+.ticker-head svg {color: var(--violet)}
+.ticker-head small,.session-line small {margin-bottom: 2px}
+.ticker-name {text-align: left; gap: 12px}
+.ticker-name b {font-weight: 700; font-size: 16px}
+.ticker-name small {margin: 2px 0 0}
+.ticker-note {color: #c1c9de; background: #171d2a; padding: 7px var(--pad); font-size: 12px}
+.share {margin-top: 3px}
+@media (max-width: 1050px) {
+  .ticker-head,.session-line {font-size: 13px; grid-template-columns: 1.25fr .8fr 1fr 1fr 1fr; gap: 10px}
+}
+@media (max-width: 850px) {
+  .ticker-head,.session-line {grid-template-columns: repeat(2, minmax(0, 1fr)); text-align: left}
+  .ticker-head>span:first-child,.session-line>span:first-child {grid-column: 1 / -1}
+  .ticker-name>span {display: flex; gap: 12px; align-items: center}
+  .session-head {padding-block: 9px}
+  .session-head .MuiButton-root {margin: 0; padding-inline: 0}
+}
+@media (max-width: 1230px) {
+  .live-line {grid-template-columns: 1.15fr 1fr 1fr 1.25fr 1fr; gap: 8px}
+  .metric {padding-inline: 13px}
+  .metric-name {font-size: 12.5px}
+}
+@media (max-width: 980px) {
+  .live-leg {grid-template-columns: 1.8fr 1fr 1fr 1fr}
+  .live-line,.live-leg {font-size: 13px}
+  .margin-card {grid-column: 1 / -1}
+  .margin-card .metric {flex-direction: row; align-items: center; flex-wrap: wrap; gap: 6px 12px}
+  .margin-card .hint {margin-top: 0}
+}
+@media (max-width: 760px) {
+  .live-line {grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px}
+  .live-line .market {grid-column: 1 / -1}
+  .live-line>span:nth-child(4) {grid-column: 1 / -1}
+  .live-extra {grid-column: 1 / -1; justify-content: space-between}
+  .live-leg {grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px}
+  .live-leg .account {grid-column: 1 / -1}
+  .live-totals,.live-head small {font-size: 12px}
+}
+/* Positions, accounts and ledger */
+.positions .panel-head {padding-block: 15px}
+.MuiToggleButtonGroup-root {background: #0e121b; border: 1px solid var(--border); border-radius: 9px; padding: 3px}
+.MuiToggleButtonGroup-root .MuiToggleButton-root {font-size: 12px; padding: 4px 13px; color: var(--muted);
+  border: 0; border-radius: 6px; line-height: 1.55}
+.MuiToggleButtonGroup-root .MuiToggleButton-root.Mui-selected {color: #ddd6ff; background: #31304e}
+.table-scroll {scrollbar-width: thin; scrollbar-color: #39425a transparent}
+.table-scroll .MuiTableCell-root {padding: 12px 13px; font-size: 13px; border-color: var(--border); white-space: nowrap}
+.table-scroll .MuiTableCell-root:first-child {padding-left: var(--pad)}
+.table-scroll .MuiTableCell-root:last-child {padding-right: var(--pad)}
+.table-scroll .MuiTableCell-head {background: var(--head); color: #a5b0c6; font-size: 12px; font-weight: 500; padding-block: 9px; line-height: 1.55}
+.table-scroll tbody tr:last-child td {border-bottom: 0}
+.table-scroll time small,.position-time small {display: block; color: var(--muted); margin-top: 2px; font-size: 12px}
+.position {cursor: pointer}
+.position .net {font-weight: 500; font-size: 14px}
+.position .instrument button {display: inline-flex; align-items: center; color: inherit; gap: 9px; border: 0;
+  text-align: left; padding: 0; background: none; cursor: pointer; border-radius: 4px}
+.instrument b {font-weight: 700; font-size: 14px}
+.caret {color: var(--muted)}
+.position:hover .caret {color: var(--violet)}
+.instrument small,.detail-title small {display: flex; gap: 2px; font-weight: 400; font-size: 12px; align-items: center}
+.account {min-width: 0; max-width: 100%; line-height: 1.45}
+.identity {gap: 5px; min-height: 23px}
+.identity b {font-size: 14px}
+.identity .MuiIconButton-root {color: #8e9bb5; padding: 4px}
+.identity .MuiIconButton-root:hover {color: var(--violet)}
+.role {color: var(--muted); font-size: 11.5px; margin-left: 4px}
+.account code {font-size: 12px; color: #acb9d1; display: block; user-select: all; width: fit-content}
+.account .short-address {display: none}
+.account.full code,.manual-address {white-space: normal; overflow-wrap: anywhere; user-select: all}
+.wallet-list .account.full code {white-space: nowrap}
+.state {display: grid; justify-items: start; gap: 4px}
+.state .MuiChip-root {font-weight: 500; font-size: 11.5px; height: 23px; border-radius: 7px}
+.state .MuiChip-label {display: flex; align-items: center; gap: 5px; padding-inline: 8px}
+.done-chip {background: #282f40; color: #bdc9df}
+.live-chip {background: #123631; color: var(--mint)}
+.live-chip i {margin-inline: 2px}
+.match {font-size: 11.5px; color: #ffc68b}
+.match.MATCHED {color: var(--violet)}
+.pager {padding: 16px; display: flex; justify-content: flex-end}
+.journal-head {justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 8px var(--pad) 0}
+.journal-head>div:not(.MuiTabs-root) {gap: 14px; padding-bottom: 7px}
+.journal-sums {padding: 14px var(--pad); border-top: 1px solid var(--border); gap: 8px 28px; flex-wrap: wrap;
+  color: var(--muted); font-size: 13px}
+.journal-sums .amount {color: var(--text); margin-left: 7px; font-weight: 500}
+.details .MuiDrawer-paper {width: min(1030px, 100%); background: var(--paper)}
+.detail-title {justify-content: flex-start; gap: 14px; padding: 16px var(--pad); border-bottom: 1px solid var(--border)}
+.detail-title h2 {font-size: 21px; display: flex; align-items: center; gap: 10px}
+.detail-title .MuiIconButton-root {margin-left: auto}
+.detail-content {padding: var(--pad); display: grid; grid-template-columns: minmax(0,1fr); gap: 16px; overflow-y: auto}
+.detail-period {font-size: 13px; color: var(--muted); flex-wrap: wrap; gap: 8px 24px}
+.address-pair {gap: var(--pad); flex-wrap: wrap; padding: 14px; border: 1px solid var(--border); border-radius: 12px}
+.detail-metrics {display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 20px 10px; padding: 6px 0; font-size: 16px}
+.detail-metrics small {display: block; margin-bottom: 4px}
+.detail-content .table-scroll {align-self: start}
+.detail-content .table-scroll .MuiTableCell-root {padding-inline: 10px}
+.details .account:not(.full) .long-address {display: none}
+.details .account:not(.full) .short-address {display: inline}
+
+@media (max-width: 1320px) {
+  :root {--pad: 17px; --gap: 14px}
+  .wrap {width: 95%}
+  .table-scroll .MuiTableCell-root {padding-inline: 10px}
+  .journal .account .long-address {display: none}
+  .journal .account .short-address {display: inline}
+}
+@media (max-width: 1220px) {
+  .wallet-list .account.full code {max-width: 175px; white-space: normal}
+}
+@media (max-width: 1150px) {
+  .table-scroll .account:not(.full) .long-address {display: none}
+  .table-scroll .account:not(.full) .short-address {display: inline}
+  .navigation .MuiTab-root {padding-inline: 11px}
+  .bar {gap: 20px}
+  .exchange {display: none}
+  .table-scroll .MuiTableCell-root {padding-inline: 8px; font-size: 12.5px}
+  .table-scroll .MuiTableCell-head {font-size: 11.5px}
+  .table-scroll .amount .unit {display: block; font-size: 10.5px}
+}
+@media (max-width: 980px) {
+  .metrics {grid-template-columns: repeat(2, minmax(0, 1fr))}
+  .analysis {grid-template-columns: minmax(0, 1.4fr) minmax(315px, 1fr)}
+  .navigation .MuiTab-root {padding-inline: 10px; font-size: 13px}
+  .filters {justify-content: flex-start}
+  .dates {justify-content: flex-start}
+  .intro {margin-bottom: 0}
+  .metric-value {font-size: 24px}
+  .position-list .MuiTableCell-root {padding-inline: 5px}
+  .position-list .instrument button {gap: 3px}
+  .position-list .caret {width: 12px}
+  .wallet-list table,.wallet-list tbody {display: block}
+  .wallet-list thead {display: none}
+  .wallet-list tbody tr {display: grid; grid-template-columns: repeat(4,1fr); gap: 10px; padding: 16px; border-top: 1px solid var(--border)}
+  .wallet-list tbody tr td.MuiTableCell-root {display: block; border: none; padding: 0; text-align: left}
+  .wallet-list tbody td:first-child {grid-column: 1 / -1}
+  .wallet-list .account.full code {max-width: 100%}
+  .wallet-list td[data-label]::before,.position td[data-label]::before {content: attr(data-label); display: block; color: var(--muted); font-size: 11px; margin-bottom: 3px}
+  .position td[data-label]::before {display: none}
+}
+@media (max-width: 860px) {
+  :root {--gap: 12px; --pad: 15px}
+  .wrap {width: calc(100% - 32px)}
+  .bar {flex-wrap: wrap; justify-content: space-between; row-gap: 0; padding-top: 11px}
+  .exchange {display: inline}
+  .navigation {order: 3; width: 100%; min-height: 46px; margin-top: 4px}
+  .navigation .MuiTab-root {min-height: 46px; flex: 1 0 auto; padding: 0 9px}
+  main.wrap {padding-top: 20px}
+  h1 {font-size: 26px}
+  .position-list table,.position-list tbody {display: block}
+  .position-list thead {display: none}
+  .position-list .position {display: grid; grid-template-columns: repeat(4,minmax(0, 1fr)); padding: var(--pad);
+    gap: 10px 4px; align-items: center; border-top: 1px solid var(--border)}
+  .position td.MuiTableCell-root {border: none; padding: 0; text-align: left; font-size: 13px}
+  .position .instrument {grid-column: 1; grid-row: 1}
+  .position .instrument button {gap: 6px}
+  .position .status-cell {grid-column: 2; grid-row: 1}
+  .position .position-time {grid-column: 3 / -1; grid-row: 1; justify-self: end; text-align: right}
+  .position .owner {grid-row: 2; grid-column: 1 / -1}
+  .position-list .account:not(.full) .long-address {display: inline; white-space: normal; overflow-wrap: anywhere}
+  .position-list .account:not(.full) .short-address {display: none}
+  .position-list .account code {white-space: normal}
+  .position td[data-label]::before {display: block}
+  .position .amount .unit,.wallet-list .amount .unit {display: inline}
+  .detail-content .MuiTab-root,.journal-head .MuiTab-root {padding-inline: 10px; font-size: 13px}
+  .address-pair>svg {display: none}
+}
+@media (max-width: 720px) {
+  .analysis {grid-template-columns: 1fr}
+  .intro {align-items: stretch; flex-direction: column; gap: 13px}
+  .filters {display: grid; grid-template-columns: repeat(2, minmax(0,1fr))}
+  .filters .filter:first-child,.dates {grid-column: 1 / -1}
+  .dates .MuiFormControl-root {width: 100%; min-width: 0}
+  .filter .MuiSelect-select {padding-left: 10px}
+  .filter-label {gap: 6px}
+  .metric {gap: 6px; padding: 14px}
+  .metric-value {font-size: clamp(18px, 4.4vw, 24px)}
+  .state .MuiChip-label {padding-inline: 6px}
+  .navigation .MuiTab-root {font-size: 12.5px; padding-inline: 7px; flex-direction: column; gap: 4px}
+  .navigation .MuiTab-root .MuiTab-icon {margin: 0}
+  .navigation {padding-top: 4px}
+  .navigation .MuiTab-root {min-height: 48px; padding-bottom: 7px}
+  .position .amount .unit {display: block}
+  .wallet-list tbody tr {grid-template-columns: repeat(2,minmax(0,1fr))}
+  .detail-metrics {grid-template-columns: repeat(2,minmax(0,1fr)); font-size: 13px}
+}
+@media (max-width: 510px) {
+  :root {--gap: 10px; --pad: 14px}
+  .wrap {width: calc(100% - 24px)}
+  .bar {gap: 0}
+  .brand {font-size: 21px}
+  .status {font-size: 11px; gap: 12px}
+  .navigation .MuiTab-root {font-size: 12px; padding-inline: 5px}
+  .metric {padding: 13px 11px}
+  .metric-name {font-size: 12px; gap: 5px; line-height: 1.3}
+  .metric-name svg {width: 14px}
+  .metric .hint,.timestamp {font-size: 11.5px}
+  .metric-value .unit {font-size: 11px}
+  .positions .panel-head {align-items: flex-start; flex-direction: column}
+  .position-list .position {grid-template-columns: repeat(2,minmax(0, 1fr))}
+  .position .instrument {grid-column: 1; grid-row: 1}
+  .position .status-cell {justify-self: end; grid-column: 2; grid-row: 1}
+  .position .state {display: flex; flex-direction: row-reverse; gap: 8px; align-items: center}
+  .position td.position-time {grid-row: 3; grid-column: 1 / -1; justify-self: stretch; display: flex;
+    justify-content: space-between; align-items: center; font-size: 12px; color: var(--muted)}
+  .position-time small {margin-top: 0}
+  .position-time span:before {content: 'Вход '}
+  .position-time small:before {content: 'Выход '}
+  .position .amount .unit {display: inline}
+  .position .net,.position .gross {justify-self: end}
+  .position td.net,.position td.gross {text-align: right}
+  .position td.MuiTableCell-root {white-space: normal}
+  .panel-head h2 {font-size: 16px}
+  .fee-lines,.journal-sums {font-size: 12.5px}
+  footer {font-size: 11px}
+}
+@media (max-width: 380px) {
+  .exchange {display: none}
+  .metric-name svg,.filter-label svg {display: none}
+  .filter {font-size: 12px}
+  .detail-content .MuiTab-root {font-size: 11.5px; padding-inline: 6px}
+  .metric-value .unit {display: block; margin-top: 2px}
+}
+@media (prefers-reduced-motion: reduce) {
+  .spinning {animation: none}
+}
