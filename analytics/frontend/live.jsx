@@ -2,7 +2,25 @@ import { useState } from 'react';
 import { Alert, Button, Dialog, DialogTitle, DialogContent, DialogActions, Paper, TextField, Tooltip } from '@mui/material';
 import { ChevronDown, ChevronUp, CircleCheck, CircleAlert, Radio, Timer } from 'lucide-react';
 import { Account, Amount, Quantity } from './parts.jsx';
-import { parseStart, stamp } from './format.js';
+import { parseStart, sessionFor, stamp } from './format.js';
+
+const sessionKey = 'mirror.botStart';
+
+export function useBotStart(scope) {
+  const [saved, setSaved] = useState(() => {
+    try { return JSON.parse(localStorage.getItem(sessionKey)); } catch { return null; }
+  });
+  const botStart = sessionFor(saved, scope);
+  function saveBoundary(start) {
+    const value = start ? { start, scope } : null;
+    setSaved(value);
+    try {
+      if (value) localStorage.setItem(sessionKey, JSON.stringify(value));
+      else localStorage.removeItem(sessionKey);
+    } catch { /* The current tab still has the selected time. */ }
+  }
+  return { botStart, saveBoundary };
+}
 
 const labels = {
   BALANCED: 'Объём совпадает', OFFSET: 'Баланс с взаимозачётом', EXTRA: 'Лишняя позиция хеджа',

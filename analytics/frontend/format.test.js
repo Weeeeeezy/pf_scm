@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addressLabel, number, params, parseStart, sessionFor, stamp } from './format.js';
+import { addressLabel, number, parseStart, sessionFor, stamp } from './format.js';
 
 test('bot boundary uses exchange UTC, rejects impossible and future dates', () => {
   const time = Date.parse('2026-12-27T22:32:37.222Z');
@@ -31,16 +31,6 @@ test('compact wallet label retains both ends and letter case', () => {
   assert.equal(addressLabel('nika', '0xAb1234' + '0'.repeat(28) + '5678Ef'), 'nika · 0xAb1234…5678Ef');
 });
 
-test('the history account filter is independent of the source filter', () => {
-  const values = { source: 'nika', wallet: 'Hyper', coin: 'SOL', period: 'all' };
-  assert.deepEqual(Object.fromEntries(params(values, 0)), { source: 'nika', coin: 'SOL' });
-  assert.deepEqual(Object.fromEntries(params(values, 0, true)), { wallet: 'Hyper', coin: 'SOL' });
-});
-
-test('entry time and inclusive day filters use exchange UTC', () => {
-  const entry = Date.parse('2026-12-27T21:12:47.894Z');
-  assert.equal(stamp(entry, true), '27.12 · 21:12:47.894');
-  const range = params({ period: 'dates', first: '2026-12-27', last: '2026-12-27' }, entry);
-  assert.equal(range.toString(), params({ period: '1' }, entry).toString());
-  assert.equal(+range.get('until'), Date.parse('2026-12-28T00:00:00Z'));
+test('precise timestamps use UTC', () => {
+  assert.equal(stamp(Date.parse('2026-12-27T21:12:47.894Z'), true), '27.12 · 21:12:47.894');
 });

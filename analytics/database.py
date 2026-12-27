@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import sqlite3
 
-from .collector import event_id
+from .events import event_id
 from .matcher import REPORT_VERSION, build
 
 SCHEMA = """
@@ -70,6 +70,21 @@ def initialize(path, backup=False):
                 with closing(sqlite3.connect(tmp)) as copy:
                     db.backup(copy)
                 tmp.replace(dest)
+
+
+def report_time(db, cfg):
+    row = db.execute("SELECT time FROM reports WHERE scope=?", (cfg.scope,)).fetchone()
+    return row[0] if row else None
+
+
+def saved_snapshots(db, cfg):
+    """Only snapshots of the configured accounts on the main DEX are shown live."""
+    names = {w.address: w.name for w in cfg.wallets}
+    rows = db.execute(
+        "SELECT address,time,positions FROM position_snapshots p JOIN wallets w "
+        "ON w.id=p.wallet WHERE w.network=? AND dex=''", (cfg.network,))
+    return {names[r["address"]]: (r["time"], json.loads(r["positions"]))
+            for r in rows if r["address"] in names}
 
 
 def watermarks(db, cfg):

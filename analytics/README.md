@@ -98,26 +98,48 @@ analytics/.venv/bin/python -m analytics
 
 Если сделка не появилась, откройте «Историю» и проверьте адрес, тикер и время UTC. Исполнение есть, но отсутствует в «Зеркалах» — проверьте «Расхождения». Если запись отсутствует и в истории, [статус сервера](http://127.0.0.1:8000/api/status) показывает ошибку последнего запроса (`error`), время журнала (`asof`) и свежесть открытых позиций (`live.fresh`).
 
-## Карта кода и проверка
+## Карта кода
 
-| Где искать | За что отвечает |
-|---|---|
-| [`__main__.py`](__main__.py), [config.py](config.py) | Команды, параметры запуска и проверка настроек |
-| [collector.py](collector.py), [sync.py](sync.py), [database.py](database.py) | Запросы к бирже, синхронизация, журнал и кэш |
-| [live.py](live.py), [session.py](session.py) | Баланс всех позиций и сверка с запуска |
-| [matcher.py](matcher.py), [netting.py](netting.py) | Восстановление позиций, сопоставление хеджа, взаимозачёт и проверка сумм |
-| [calculator.py](calculator.py), [server.py](server.py) | Итоги, фильтры, локальные маршруты `/api/status`, `/api/report`, `/api/history` |
-| [frontend](frontend), [static/style.css](static/style.css) | React, Material UI и стили. Файл `static/app.js` создаётся сборщиком. |
+Путь данных от биржи до панели проходит через три функции.
 
-При изменении формата или логики сохранённых связей обновите `REPORT_VERSION` в [matcher.py](matcher.py) для пересчёта старого кэша из журнала даже офлайн.
+1. [`sync.publish`](sync.py) сохраняет новые события и снимки в SQLite. Полная и быстрая синхронизации используют одну транзакцию для журнала и пересчитанного отчёта.
+2. [`matcher.build`](matcher/__init__.py) получает журнал по счетам и возвращает `book` с исходными исполнениями, ценами, позициями и связями. Функция работает без сети и базы. Её же вызывает [`database.load_book`](database.py) для пересчёта устаревшего кэша.
+3. [`calculator.report`](calculator/__init__.py) выбирает позиции из `book` и считает сводку. [Командная строка](__main__.py) и [HTTP API](server.py) используют один расчёт. Для истории [`ledger`](calculator/history.py) фильтрует отдельные события по времени биржи.
 
-[Тесты Python](tests) используют временные базы. На реальных данных проверьте два запуска `sync` подряд. При тех же событиях все поля `added` во втором отчёте равны нулю. PnL открытых позиций может меняться с ценой оценки.
+### Где менять поведение
+
+| Задача | Код | Проверка |
+|---|---|---|
+| Настройки счетов и окно сопоставления | [config.py](config.py) | [Запуск и переименование счетов](tests/test_analytics.py) |
+| REST, WebSocket и формат событий | [collector.py](collector.py), [events.py](events.py) | [История и повторы](tests/test_analytics.py) |
+| Расписание, быстрые обновления и остановка | [runtime.py](runtime.py), [sync.py](sync.py) | [Фоновые задачи](tests/test_runtime.py), [поток](tests/test_live.py) |
+| Схема SQLite, записи, кэш и резервная копия | [database.py](database.py) | [Повторный запуск и откат](tests/test_analytics.py) |
+| Текущие позиции и граница запуска бота | [live.py](live.py), [session.py](session.py) | [Снимки](tests/test_live.py), [сверка с запуска](tests/test_netting.py) |
+| Порядок исполнений, плечо и пробелы истории | [matcher/journal.py](matcher/journal.py) | [Подготовка журнала](tests/test_journal.py) |
+| Общий хедж, взаимозачёт и поздние закрытия | [matcher/netting.py](matcher/netting.py) | [Сценарии хеджа](tests/test_netting.py) |
+| Доли исполнений, комиссии и фандинг | [matcher/allocation.py](matcher/allocation.py) | [Сохранение сумм](tests/test_netting.py) |
+| PnL, оборот и маржа | [calculator/accounting.py](calculator/accounting.py) | [Итоги сделок](tests/test_analytics.py) |
+| Пагинация, суммы по фильтру и CSV | [calculator/history.py](calculator/history.py) | [История](tests/test_history.py) |
+
+В `book["fills"]` каждое исполнение биржи хранится целиком. В `book["cycles"]` могут быть его доли. Проверка `check_allocations` выполняется до записи кэша. При изменении правил сопоставления или формата `book` увеличьте `REPORT_VERSION` в [matcher/__init__.py](matcher/__init__.py), чтобы существующие базы пересчитали связи из журнала.
+
+### Интерфейс
+
+- [main.jsx](frontend/main.jsx) объединяет вкладки и [фильтры](frontend/filters.jsx). [queries.js](frontend/queries.js) формирует параметры запросов, [api.js](frontend/api.js) загружает и обновляет данные.
+- [summary.jsx](frontend/summary.jsx) показывает метрики и график. [live.jsx](frontend/live.jsx) отвечает за сверки и время запуска.
+- [Список позиций](frontend/positions/index.jsx), [статусы](frontend/positions/state.jsx) и [детали](frontend/positions/details.jsx) находятся в `frontend/positions/`.
+- [Счета](frontend/wallets.jsx) и [история](frontend/ledger.jsx) имеют отдельные таблицы. [Исполнения](frontend/fills.jsx) одинаково отображаются в истории и деталях позиции.
+- Общие компоненты лежат в [parts.jsx](frontend/parts.jsx), форматирование в [format.js](frontend/format.js), стили в [static/style.css](static/style.css). Сборка создаёт `static/app.js` из исходников React.
+
+## Проверка изменений
+
+Тесты работают на временных базах без обращения к бирже. Для нового сценария используйте [Exchange](tests/fixtures.py) и добавьте исполнения через `fill`, выплаты через `fund`. Для проверки повторного запуска повторите синхронизацию с теми же событиями. Итоги должны совпасть, а все счётчики `added` остаться нулевыми.
 
 ```powershell
 .\analytics\.venv\Scripts\python.exe -m unittest discover -s analytics\tests -v
 ```
 
-Для изменения интерфейса нужны Node.js и npm. Выполните из корня `pf_scm` и обновите страницу после сборки.
+Для проверки интерфейса нужны Node.js и npm. Выполните из корня `pf_scm` и обновите страницу после сборки.
 
 ```sh
 cd analytics/frontend

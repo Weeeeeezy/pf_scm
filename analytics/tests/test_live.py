@@ -1,0 +1,126 @@
+from decimal import Decimal as D
+import threading
+
+from analytics import calculator, database, live, sync
+from analytics.tests.fixtures import BASE, CFG, SyncTestCase
+
+
+class LiveTests(SyncTestCase):
+    def test_live_aggregate_and_stale(self):
+        stamp = BASE
+        def positions(size, factor, mode="isolated"):
+            return (stamp, {"SOL": dict(size=str(size), mark="60", leverage=factor,
+                                         mode=mode, marginUsed="10.44")})
+        data = {"B":positions("-14.75",5,"cross"), "A":positions("1.62",5),
+                "A1":positions(".82",1), "A2":positions("12.31",3)}
+        result = live.compare(CFG, data, True)
+        row = result["rows"][0]
+        self.assertEqual(row["status"], "BALANCED")
+        self.assertEqual(row["target"], D("-14.75"))
+        self.assertEqual(row["delta"], 0)
+        self.assertEqual([(leg["leverage"], leg["mode"]) for leg in row["legs"]],
+                         [(5, "cross"), (5, "isolated"), (1, "isolated"), (3, "isolated")])
+        self.assertEqual(result["pumpMargin"], D("31.32"))
+        self.assertEqual(live.compare(CFG, data, False)["rows"][0]["status"], "STALE")
+        data["A"] = (stamp - 20000, data["A"][1])
+        self.assertFalse(live.compare(CFG, data, True)["fresh"])
+        del data["A"]
+        row = live.compare(CFG, data, True)["rows"][0]
+        self.assertIsNone(row["exposure"])
+        self.assertEqual(row["status"], "STALE")
+
+    def test_wrong_side_partial_oversized_and_unrelated_hedge(self):
+        def pos(qty):
+            return {"size":str(qty), "mark":"60"}
+        def rows(a, b, a1=0):
+            data = {w.name:(BASE, {}) for w in CFG.wallets}
+            for name, qty in (("A",a),("B",b),("A1",a1)):
+                if qty:
+                    data[name][1]["SOL"] = pos(qty)
+            data["B"][1]["BTC"] = pos(1)
+            return live.compare(CFG, data, True)["rows"]
+        for b, status in [(0,"MISSING"),(1,"SAME_SIDE"),(-1,"SHORTFALL"),(-3,"EXCESS")]:
+            btc, sol = rows(2, b)
+            self.assertEqual(btc["status"], "EXTRA")
+            self.assertEqual(sol["status"], status)
+            self.assertEqual(sol["exposure"], abs(2+b)*60)
+        self.assertEqual(rows(2,0,-2)[1]["status"], "OFFSET")
+
+    def test_stream_refresh_does_not_skip_history_or_overwrite_past_leverage(self):
+        self.run_sync()
+        wake = threading.Event()
+        monitor = live.Monitor(self.path, CFG, wake)
+        self.assertFalse(monitor.current()["fresh"])
+        saved = self.api.now
+        address = CFG.wallets[1].address
+        monitor.event("userFills", dict(user=address, isSnapshot=True))
+        self.assertFalse(wake.is_set())
+        monitor.event("userFills", dict(user=address, isSnapshot=False))
+        self.assertTrue(wake.is_set())
+        events = monitor.drain()
+        self.assertEqual(events, {("A", "fills")})
+        factor = 5
+        def api(kind, user, **params):
+            data = self.api(kind, user, **params)
+            if kind == "clearinghouseState":
+                for item in data["assetPositions"]:
+                    item["position"].update(leverage=dict(type="cross",value=factor), marginUsed="20.14")
+            return data
+        self.api.now += 4000
+        self.api.fill("A", self.api.now-BASE-1, 1)
+        self.api.fund("A", self.api.now-BASE, "1", ".01")
+        self.assertEqual(sync.refresh_events(self.path, CFG, api, events, monitor)["fills"], 1)
+        self.assertEqual(sync.refresh_events(self.path, CFG, api, events, monitor)["fills"], 0)
+        with database.connect(self.path) as db:
+            self.assertEqual(set(database.watermarks(db, CFG).values()), {saved})
+            saved_book = database.load_book(db, CFG)
+        self.assertEqual(calculator.report(saved_book)["all"]["pumpMargin"]["entry"], D(20))
+        factor = 10
+        self.api.now += 1000
+        sync.refresh_events(self.path, CFG, api, {("A","settings")}, monitor)
+        self.api.now += 1000
+        self.api.fill("A", self.api.now-BASE, 1)
+        _, added = sync.sync(self.path, CFG, api)
+        self.assertEqual(added, {"fills":1, "orders":0, "funding":1})
+        with database.connect(self.path) as db:
+            book = database.load_book(db, CFG)
+        self.assertEqual(calculator.report(book)["all"]["pumpMargin"]["entry"], D(30))
+        self.assertEqual([x["leverage"] for x in book["fills"]], [5,10])
+
+    def test_fill_stream_precedes_rest_and_confirmation_enriches_without_duplicate(self):
+        self.run_sync()
+        monitor = live.Monitor(self.path, CFG, threading.Event())
+        t = self.api.now - BASE + 2000
+        self.api.now += 3000
+        self.api.fill("A", t, "8.16", "60.178")
+        b = self.api.fill("B", t + 900, "-8.16", "60.177", fee=".22", builder=".01")
+        def delayed(kind, user, **kw):
+            return [] if kind == "userFillsByTime" and user == CFG.wallets[0].address else self.api(kind, user, **kw)
+        receipt = {k:v for k,v in b.items() if k != "builderFee"}
+        monitor.event("userFills", dict(user=CFG.wallets[0].address, fills=[receipt, receipt]))
+        events = monitor.drain()
+        added = sync.refresh_events(self.path, CFG, delayed, events | {("A","fills")}, monitor)
+        self.assertEqual(added["fills"], 2)
+        with database.connect(self.path) as db:
+            result = calculator.report(database.load_book(db, CFG))
+        self.assertFalse(result["alerts"])
+        self.assertEqual(result["mirrored"]["cycles"], 1)
+        self.assertEqual(result["all"]["net"], D("-.22816"))
+        confirmed = self.run_sync()
+        self.assertEqual(self.added["fills"], 0)
+        self.assertEqual(confirmed["all"]["count"], 2)
+        self.assertEqual(confirmed["all"]["builder"], D(".01"))
+        self.assertEqual(confirmed["all"]["net"], result["all"]["net"])
+
+    def test_position_arrives_before_receipt_schedules_recheck(self):
+        self.run_sync()
+        monitor = live.Monitor(self.path, CFG, threading.Event())
+        self.api.fill("A", self.api.now - BASE, "8.16")
+        def delayed(kind, **kw):
+            return [] if kind == "userFillsByTime" else self.api(kind, **kw)
+        sync.refresh_events(self.path, CFG, delayed, {("A","fills")}, monitor)
+        self.assertEqual(monitor.drain(), {("A","retry")})
+        sync.refresh_events(self.path, CFG, self.api, {("A","fills")}, monitor)
+        self.assertFalse(monitor.drain())
+        with database.connect(self.path) as db:
+            self.assertFalse(calculator.report(database.load_book(db, CFG))["alerts"])

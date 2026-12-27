@@ -1,0 +1,106 @@
+"""Rebuild source positions, match hedges per contract and verify the resulting book."""
+from collections import defaultdict
+
+from ..events import ZERO
+from .allocation import check_allocations, distribute_funding, portions
+from .journal import Journal, prepare
+from .netting import pair_coin
+
+# Bump only when a cached book could yield a different result after replay.
+REPORT_VERSION = 5
+
+
+def split_flip(f):
+    pos, qty = f["start"], f["qty"]
+    if pos * (pos + qty) >= 0:
+        yield f
+        return
+    # Allocate fees proportionally; keep the exact residual on the new side.
+    close = dict(f, qty=-pos, parent=f["uid"], uid=f["uid"] + "/close")
+    entry = dict(f, start=ZERO, qty=qty + pos, parent=f["uid"], uid=f["uid"] + "/entry")
+    for field in ("fee", "builder"):
+        close[field], entry[field] = portions(f[field], [abs(pos), abs(qty + pos)])
+    entry["closed"] = ZERO
+    yield close
+    yield entry
+
+
+def cycle(source, event):
+    return dict(id=event["uid"], source=source, coin=event["coin"], start=event["time"],
+                end=None, legs=[], funding=[], matches=[], offsets=[], offsetQty=ZERO, lateQty=ZERO,
+                estimated=False, ambiguous=False, incomplete=False)
+
+
+def source_cycles(rows):
+    current = None
+    for fill in rows:
+        for leg in split_flip(fill):
+            if current is None:
+                current = cycle(leg["wallet"], leg)
+            current["legs"].append(leg)
+            if leg["start"] + leg["qty"] == 0:
+                current["end"] = leg["time"]
+                yield current
+                current = None
+    if current:
+        yield current
+
+
+def match_cycles(cfg, journal: Journal):
+    sources = defaultdict(list)
+    for (name, coin), rows in journal.fills.items():
+        if name != cfg.hedge:
+            sources[coin].extend(source_cycles(rows))
+    cycles, extras = [], {}
+
+    def unallocated(event):
+        key = event["wallet"], event["coin"]
+        if key not in extras:
+            extra = cycle(key[0], dict(event, uid="extra/" + "/".join(key)))
+            extra.update(status="UNASSIGNED", coverage=ZERO)
+            extras[key] = extra
+        return extras[key]
+
+    for coin in sorted({coin for _, coin in journal.fills}):
+        hedge = journal.fills.get((cfg.hedge, coin), [])
+        rest = pair_coin(sources[coin], hedge, cfg.match_seconds * 1000)
+        cycles.extend(sources[coin])
+        for receipt in rest:
+            unallocated(receipt)["legs"].append(receipt)
+
+    # Unmatched hedge receipts still participate in actual account funding.
+    distribute_funding(cycles + list(extras.values()), journal.payments, unallocated,
+                       journal.alerts, cfg.hedge)
+    cycles.extend(extras.values())
+    return cycles
+
+
+def finalize(cycles, gaps, alerts):
+    incomplete = {coin for _, coin in gaps}
+    for c in cycles:
+        c["legs"].sort(key=lambda f: f["time"])
+        c["incomplete"] = c["coin"] in incomplete
+        c["sourceEnd"] = c["end"]
+        if c["status"] == "UNASSIGNED":
+            alerts.add(f"{c['source']} · {c['coin']}: не все события удалось сопоставить")
+        if c["sourceEnd"] is not None:
+            # A flat source can leave its share of the hedge open.
+            changes = c["legs"] + c["offsets"]
+            balance = sum(x["qty"] for x in changes)
+            c["end"] = None if balance else max(x["time"] for x in changes)
+
+
+def build(cfg, journal):
+    """No I/O. Both offline rebuilds and online sync use this exact pipeline."""
+    data = prepare(journal)
+    cycles = match_cycles(cfg, data)
+    finalize(cycles, data.gaps, data.alerts)
+    fills = [f for group in data.fills.values() for f in group]
+    funding = [p for group in data.payments.values() for p in group]
+    check_allocations(fills, funding, cycles)
+    return dict(
+        version=REPORT_VERSION, asof=data.asof, hedge=cfg.hedge, network=cfg.network,
+        window=cfg.match_seconds, gaps=sorted(data.gaps), recheck=sorted(data.recheck),
+        wallets=cfg.accounts, cycles=cycles, alerts=sorted(data.alerts), marks=data.marks,
+        fills=fills, orders=data.orders, funding=funding,
+    )

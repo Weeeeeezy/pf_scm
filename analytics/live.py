@@ -1,38 +1,15 @@
 """Fresh, independent exchange positions. No inferred fills or order placement."""
 from concurrent.futures import ThreadPoolExecutor
-import json
 import logging
 from threading import Lock
 from time import monotonic
 
 from . import database
-from .collector import event_id
-from .matcher import ZERO, number
+from .events import ZERO, account_snapshot, event_id, number
 
 log = logging.getLogger("uvicorn.error")
 MAX_AGE = 12
 MAX_SKEW_MS = 5000
-
-
-def account_snapshot(state):
-    if type(state.get("time")) is not int or state["time"] <= 0 or not isinstance(state.get("assetPositions"), list):
-        raise ValueError("Неполный снимок счёта")
-    result = {}
-    for entry in state["assetPositions"]:
-        p = entry["position"]
-        qty = number(p["szi"])
-        if not qty:
-            continue
-        value = number(p["positionValue"])
-        if value <= 0 or p["coin"] in result:
-            raise ValueError("Некорректная позиция")
-        lev = p.get("leverage") or {}
-        factor = lev.get("value")
-        margin = p.get("marginUsed")
-        result[p["coin"]] = dict(size=str(qty), mark=str(value / abs(qty)),
-            leverage=factor if type(factor) is int and factor > 0 else None,
-            mode=lev.get("type"), marginUsed=str(number(margin)) if margin is not None else None)
-    return state["time"], result
 
 
 def compare(cfg, snapshots, fresh):
@@ -91,16 +68,13 @@ class Monitor:
     def __init__(self, path, cfg, wake):
         self.cfg, self.wake = cfg, wake
         self.lock = Lock()
-        self.snapshots, self.seen, self.pending = {}, {}, set()
+        self.seen, self.pending = {}, set()
         self.receipts = {w.name: {} for w in cfg.wallets}
         self.retries = {}
         self.names = {w.address: w.name for w in cfg.wallets}
         # Persisted values are never presented as live, even if the PC clock is skewed.
         with database.connect(path) as db:
-            for r in db.execute("SELECT address,time,positions FROM position_snapshots p JOIN wallets w "
-                                "ON w.id=p.wallet WHERE w.network=? AND dex=''", (cfg.network,)):
-                if r["address"] in self.names:
-                    self.snapshots[self.names[r["address"]]] = (r["time"], json.loads(r["positions"]))
+            self.snapshots = database.saved_snapshots(db, cfg)
 
     def event(self, channel, data):
         name = self.names.get(data.get("user", "").lower())

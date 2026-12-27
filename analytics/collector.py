@@ -8,6 +8,8 @@ import urllib.request
 
 import certifi
 
+from .events import event_id
+
 log = logging.getLogger(__name__)
 
 
@@ -33,15 +35,6 @@ class PublicAPI:
                 if attempt == 2:
                     raise
                 time.sleep(2 ** attempt)
-
-
-def event_id(kind, row):
-    t = row["time"]
-    if type(t) is not int or t <= 0:
-        raise ValueError("Нет времени биржи")
-    if kind == "userFunding":
-        return t, row["delta"]["coin"], row["hash"]
-    return t, row["coin"], str(row["tid"]), str(row["oid"]), row["side"]
 
 
 def history(api, kind, address, start, end):

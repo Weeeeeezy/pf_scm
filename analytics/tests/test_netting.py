@@ -5,10 +5,10 @@ from collections import defaultdict
 from decimal import Decimal as D
 from pathlib import Path
 
-from analytics import calculator, database, live, sync
+from analytics import calculator, database, live, matcher, sync
 from analytics.matcher import check_allocations
 from analytics.session import since_start
-from analytics.tests.test_analytics import BASE, CFG, Exchange
+from analytics.tests.fixtures import BASE, CFG, Exchange
 
 
 class NettingTests(unittest.TestCase):
@@ -306,7 +306,7 @@ class NettingTests(unittest.TestCase):
         self.fill("B", 12, -4, fee=".03")
         self.replay()
         with database.connect(self.path) as db:
-            book = sync.build(CFG, database.journal(db, CFG))
+            book = matcher.build(CFG, database.journal(db, CFG))
         shared = next(f for f in book["cycles"][0]["legs"] if f["wallet"] == "B")
         shared["fee"] += D(".000001")
         with self.assertRaises(ValueError):
@@ -342,7 +342,7 @@ class NettingTests(unittest.TestCase):
         with database.connect(self.path) as db:
             data = database.journal(db, CFG)
         data["B"]["fills"].clear()
-        book = sync.build(CFG, data)
+        book = matcher.build(CFG, data)
         r = calculator.report(book)
         self.assertIsNone(r["all"]["net"])
         self.assertIsNone(r["wallets"][0]["net"])

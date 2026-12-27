@@ -1,5 +1,5 @@
 export const day = ms => new Date(ms).toISOString().slice(0, 10);
-const DAY = 86_400_000;
+export const DAY = 86_400_000;
 const formats = new Map();
 
 export function number(value, digits = 6, signed = false, min = 0) {
@@ -32,21 +32,4 @@ export function parseStart(text, asof) {
 export function sessionFor(saved, scope) {
   return scope && saved?.scope === scope && Number.isSafeInteger(saved.start) && saved.start > 0
     ? saved.start : null;
-}
-
-export function params(filters, asof, history = false) {
-  const q = new URLSearchParams();
-  const { coin, source, wallet, period, first, last } = filters;
-  if (coin) q.set('coin', coin);
-  if (history && wallet) q.set('wallet', wallet);
-  if (!history && source) q.set('source', source);
-  if (period === 'dates') {
-    if (first) q.set('since', Date.parse(first));
-    if (last) q.set('until', Date.parse(last) + DAY);
-  } else if (period !== 'all') {
-    const end = Date.parse(day(asof)) + DAY;
-    q.set('since', end - Number(period) * DAY);
-    q.set('until', end);
-  }
-  return q;
 }

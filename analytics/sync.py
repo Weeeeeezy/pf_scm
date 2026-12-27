@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from . import database
 from .collector import PublicAPI, history
-from .live import account_snapshot
+from .events import account_snapshot, is_contract, is_perp_fill
 from .matcher import build
 
 OVERLAP_MS = 5 * 60_000
@@ -39,10 +39,10 @@ def load_settings(db, cfg, api, pool, batch, cursors):
     for w in cfg.wallets:
         if w.address not in cursors:
             missing.update((w.address, r["coin"]) for r in batch[w]["fills"]
-                           if r.get("feeToken") == "USDC" and r.get("dir") not in ("Buy", "Sell"))
+                           if r.get("feeToken") == "USDC" and is_perp_fill(r))
     requests = [(w, c) for w in cfg.wallets for addr, c in sorted(missing)
-                if w.address == addr and not w.hedge and not c.startswith(("@", "#"))
-                and "/" not in c and not any(c in p for _, p in batch[w]["states"].values())]
+                if w.address == addr and not w.hedge and is_contract(c)
+                and not any(c in p for _, p in batch[w]["states"].values())]
     futures = {(w, c): pool.submit(api, "activeAssetData", user=w.address, coin=c)
                for w, c in requests[:3]}
     for (w, c), future in futures.items():

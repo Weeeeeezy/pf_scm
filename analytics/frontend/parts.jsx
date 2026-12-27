@@ -82,10 +82,12 @@ export function GridTable({ title, columns, children, className = '' }) {
   </TableContainer>;
 }
 
+export const PAGE_SIZE = 50;
+
 export function Pager({ count, page, setPage }) {
-  if (count <= 50) return null;
+  if (count <= PAGE_SIZE) return null;
   return <div className="pager">
-    <Pagination size="small" color="primary" page={page} count={Math.ceil(count / 50)}
+    <Pagination size="small" color="primary" page={page} count={Math.ceil(count / PAGE_SIZE)}
       onChange={(_, value) => setPage(value)} />
   </div>;
 }
