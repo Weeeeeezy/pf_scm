@@ -1,4 +1,4 @@
-# Скопируйте в config.toml и заполните публичные адреса. Ключи не нужны.
+# Скопируйте в config.local.toml и заполните публичные адреса. Ключи не нужны.
 network = "mainnet"
 match_seconds = 30
 refresh_seconds = 60

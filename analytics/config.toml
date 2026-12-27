@@ -1,0 +1,25 @@
+# Только публичные торговые адреса. Секреты и .env не используются.
+network = "mainnet"
+# Включая повторные попытки IOC. Совпадения по времени и объёму — оценка.
+match_seconds = 30
+refresh_seconds = 60
+
+[hedge]
+name = "Hyper"
+address = "0xAA0D40c49b9de8dd6923488Cb54896A7591CA2F6"
+
+[[sources]]
+name = "sema_main"
+address = "0x527C69c4aA38E2ADdAeB4000D7F5fe18bBDC771b"
+
+[[sources]]
+name = "raf_anty"
+address = "0x4eA9b1823EC34E92E1A549A939fEF4b71FD8dD76"
+
+[[sources]]
+name = "nika"
+address = "0x4e03763390893dB82ce248dc680fC52c31161f8e"
+
+[[sources]]
+name = "raf_mobile"
+address = "0x5a66D3E82F5BbA0D161871d36904Dc30D31A404C"

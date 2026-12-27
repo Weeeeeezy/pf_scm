@@ -1,4 +1,4 @@
-/config.toml
+/config.local.toml
 *.db
 *.db-*
 *.sqlite*
