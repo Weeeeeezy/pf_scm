@@ -1,16 +1,30 @@
 import { useId, useRef, useState, useLayoutEffect } from 'react';
 import { Paper, Tooltip } from '@mui/material';
 import { Activity, ArrowLeftRight, ChartNoAxesCombined, CircleCheck, CircleDashed, Clock3,
-  Link2, ReceiptText, Unlink2, Wallet } from 'lucide-react';
+  Link2, RadioTower, ReceiptText, Unlink2, Wallet } from 'lucide-react';
 import { Amount, Empty, PanelHead } from './parts.jsx';
+import { CallTotal } from './margin.jsx';
 import { addressLabel, number, stamp, day } from './format.js';
 
-function Metric({ icon: Icon, title, value, children }) {
+export function Metric({ icon: Icon, title, value, children }) {
   return <Paper variant="outlined" className="metric">
     <div className="metric-name"><Icon size={17} />{title}</div>
     <div className="metric-value">{value}</div>
     <div className="hint">{children}</div>
   </Paper>;
+}
+
+function CallMarginCard({ calls }) {
+  const excluded = [calls.leader, ...calls.excluded].join(', ');
+  return <Tooltip describeChild title={'Только наши входы и доборы по коллам ' + calls.leader +
+    ' за выбранный период. Исключены ' + excluded + ', внешние счета и хедж.'}>
+    <a className="margin-card call-margin" href="#calls">
+      <Metric icon={RadioTower} title="Маржа входов по коллу" value={<CallTotal item={calls} />}>
+        {calls.missing ? 'Нет данных о плече' :
+          <>Позиций · {calls.positions} &nbsp; Исполнений · {calls.fills}</>}
+      </Metric>
+    </a>
+  </Tooltip>;
 }
 
 export function Metrics({ section, data }) {
@@ -61,9 +75,10 @@ export function Metrics({ section, data }) {
         {data.coverage == null ? 'Нет входов' : 'С учётом взаимозачёта · ' + number(data.coverage, 1) + '%'}
       </Metric>
     </>}
-    {margin && <Tooltip title={'Оценка по цене исполнения и плечу счёта. Входы включают доборы. Оборот включает также выходы. ' +
+    {section === 'overview' && data.calls ? <CallMarginCard calls={data.calls} /> :
+      margin && <Tooltip title={'Оценка по цене исполнения и плечу счёта. Входы включают доборы. Оборот включает также выходы. ' +
       (margin.missing ? 'Нет плеча для части исполнений.' :
-        'Исполнений до первого снимка плеча — ' + margin.historical + '. Для них использовано первое известное плечо.')}>
+        'Исполнений до первых данных о плече — ' + margin.historical + '. Для них использовано первое известное плечо.')}>
       <div className="margin-card">
         <Metric icon={Wallet} title="Маржа входов Pump.fun"
           value={<>{margin.entry != null && '≈ '}<Amount value={margin.entry} digits={2} min={2} /></>}>
@@ -75,11 +90,40 @@ export function Metrics({ section, data }) {
   </div>;
 }
 
-export function Costs({ costs: m }) {
+export function Results({ totals, calls = false }) {
+  const closed = totals?.closedBreakdown;
+  if (!closed) return null;
+  const loss = +totals.net < 0;
+  const profit = +totals.net > 0;
+  return <Paper variant="outlined" className="panel results">
+    <div className="result-scope">
+      <b>{calls ? 'Позиции с коллом' : 'Результат позиций'}</b>
+      <small>Закрыто · {closed.count} &nbsp; С учётом комиссий и фандинга</small>
+    </div>
+    <div>
+      <small>Сумма убытков{closed.losingCount != null && ' · ' + closed.losingCount}</small>
+      <b className={+closed.losses > 0 ? 'loss' : ''}><Amount value={closed.losses} /></b>
+    </div>
+    <div>
+      <small>Сумма прибылей{closed.winningCount != null && ' · ' + closed.winningCount}</small>
+      <b className={+closed.gains > 0 ? 'gain' : ''}><Amount value={closed.gains} /></b>
+    </div>
+    <div className="result-net">
+      <small>{loss ? 'Чистый убыток' : profit ? 'Чистая прибыль' : 'Чистый PnL'}</small>
+      <b className={loss ? 'loss' : profit ? 'gain' : ''}><Amount value={loss ? totals.netLoss : totals.net} /></b>
+    </div>
+    {(calls || closed.count !== totals.cycles) && <small className="result-note">
+      {calls && 'Позиции взяты целиком, включая сделки вне колла и долю хеджа. Награды Pump.fun в расчёт не входят. '}
+      {closed.count !== totals.cycles && 'Убытки и прибыли показаны по закрытым позициям. Чистый итог учитывает также открытые позиции и отдельные исполнения.'}
+    </small>}
+  </Paper>;
+}
+
+export function Costs({ costs: m, mirrors }) {
   const share = +m.fees > 0 ? 100 * +m.pumpFees / +m.fees : null;
   const split = share !== null && share >= 0 && share <= 100;
   return <Paper className="panel costs" variant="outlined">
-    <PanelHead title="Стоимость зеркал"><ReceiptText size={17} className="subtle" /></PanelHead>
+    <PanelHead title={mirrors ? 'Стоимость зеркал' : 'Доходы и расходы'}><ReceiptText size={17} className="subtle" /></PanelHead>
     <div className="fee-lines">
       <div><span>До затрат</span><Amount value={m.gross} signed /></div>
       <div><span><i className="swatch" />Комиссии Pump.fun</span><Amount value={m.pumpFees} /></div>

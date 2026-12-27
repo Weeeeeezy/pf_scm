@@ -3,6 +3,7 @@ network = "mainnet"
 # Включая повторные попытки IOC. Совпадения по времени и объёму — оценка.
 match_seconds = 30
 refresh_seconds = 60
+call_leader = "sema_main"
 
 [hedge]
 name = "Hyper"
@@ -14,6 +15,7 @@ address = "0x527C69c4aA38E2ADdAeB4000D7F5fe18bBDC771b"
 
 [[sources]]
 name = "raf_anty"
+exclude_from_calls = true
 address = "0x4eA9b1823EC34E92E1A549A939fEF4b71FD8dD76"
 
 [[sources]]
@@ -23,3 +25,12 @@ address = "0x4e03763390893dB82ce248dc680fC52c31161f8e"
 [[sources]]
 name = "raf_mobile"
 address = "0x5a66D3E82F5BbA0D161871d36904Dc30D31A404C"
+
+[[sources]]
+name = "lobster"
+address = "0x696fcc91bc83e378433951df563313ff0e6f3e26"
+
+# Внешние адреса используются только при сверке коллов.
+[[call_observers]]
+name = "unknown"
+address = "0x8aedcec21317f307465d46188efc89b261b7b628"

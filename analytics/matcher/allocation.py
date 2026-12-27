@@ -3,6 +3,7 @@ from collections import defaultdict
 from decimal import Decimal, ROUND_DOWN
 
 from ..events import ZERO
+from ..margins import set_margin
 
 PRECISION = Decimal("1e-12")
 
@@ -57,6 +58,8 @@ def allocate(b, candidates, remaining, *, late=False):
         qty = amounts[i].copy_sign(b["qty"])
         # The uid always identifies the original execution, including in SQLite.
         fragment = dict(b, qty=qty, start=start, shared=True, originalQty=b["qty"])
+        # The full account snapshot belongs to the original receipt in history.
+        set_margin(fragment, "shared")
         fragment.update({key: values[i] for key, values in parts.items()})
         cycle["legs"].append(fragment)
         cycle["estimated"] = True

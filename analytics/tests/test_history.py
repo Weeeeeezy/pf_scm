@@ -23,10 +23,11 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(exported[0]["qty"], "-2")
 
     def test_csv_escapes_text_only(self):
-        row = dict(wallet="=A1", coin=" @x", kind="+foo", status="-x", amount="-0.125")
+        row = dict(wallet="=A1", coin=" @x", kind="+foo", status="-x", mode="=A2", marginMode="@tag", amount="-0.125")
         exported = export_csv([row]).decode("utf-8-sig")
         self.assertEqual(next(csv.DictReader(io.StringIO(exported))),
-                         dict(wallet="'=A1", coin="' @x", kind="'+foo", status="'-x", amount="-0.125"))
+                         dict(wallet="'=A1", coin="' @x", kind="'+foo", status="'-x",
+                              mode="'=A2", marginMode="'@tag", amount="-0.125"))
 
     def test_funding_and_orders_keep_their_own_totals(self):
         rows = [{"amount": "0.001"}, {"amount": "-0.0015"}]

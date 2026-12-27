@@ -2,12 +2,13 @@
 from collections import defaultdict
 
 from ..events import ZERO
+from ..margins import set_margin
 from .allocation import check_allocations, distribute_funding, portions
 from .journal import Journal, prepare
 from .netting import pair_coin
 
 # Bump only when a cached book could yield a different result after replay.
-REPORT_VERSION = 5
+REPORT_VERSION = 7
 
 
 def split_flip(f):
@@ -17,6 +18,7 @@ def split_flip(f):
         return
     # Allocate fees proportionally; keep the exact residual on the new side.
     close = dict(f, qty=-pos, parent=f["uid"], uid=f["uid"] + "/close")
+    set_margin(close, "flat", ZERO)
     entry = dict(f, start=ZERO, qty=qty + pos, parent=f["uid"], uid=f["uid"] + "/entry")
     for field in ("fee", "builder"):
         close[field], entry[field] = portions(f[field], [abs(pos), abs(qty + pos)])
@@ -90,9 +92,27 @@ def finalize(cycles, gaps, alerts):
             c["end"] = None if balance else max(x["time"] for x in changes)
 
 
+def observer_data(cfg, journal, asof):
+    """External fills can contribute to the comparison only, never to the trading book."""
+    cycles, stale = [], []
+    for wallet in cfg.observers:
+        name = wallet.name
+        data = journal.get(name)
+        if not data or data["through"] < asof or data["alerts"]:
+            stale.append(name)
+        if data:
+            # Keep each observer independent of the leader, all prices and other observers.
+            prepared = prepare({name: data})
+            for rows in prepared.fills.values():
+                for c in source_cycles(rows):
+                    cycles.append(dict(id=c["id"], source=name, coin=c["coin"], legs=c["legs"]))
+    return cycles, stale
+
+
 def build(cfg, journal):
     """No I/O. Both offline rebuilds and online sync use this exact pipeline."""
-    data = prepare(journal)
+    data = prepare({w.name: journal[w.name] for w in cfg.wallets})
+    observed, stale = observer_data(cfg, journal, data.asof)
     cycles = match_cycles(cfg, data)
     finalize(cycles, data.gaps, data.alerts)
     fills = [f for group in data.fills.values() for f in group]
@@ -100,7 +120,9 @@ def build(cfg, journal):
     check_allocations(fills, funding, cycles)
     return dict(
         version=REPORT_VERSION, asof=data.asof, hedge=cfg.hedge, network=cfg.network,
-        window=cfg.match_seconds, gaps=sorted(data.gaps), recheck=sorted(data.recheck),
+        window=cfg.match_seconds, callLeader=cfg.call_leader, callExcluded=cfg.call_excluded,
+        observerAddresses=cfg.observer_addresses, observerCycles=observed, observerStale=stale,
+        gaps=sorted(data.gaps), recheck=sorted(data.recheck),
         wallets=cfg.accounts, cycles=cycles, alerts=sorted(data.alerts), marks=data.marks,
         fills=fills, orders=data.orders, funding=funding,
     )

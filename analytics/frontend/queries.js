@@ -40,5 +40,7 @@ export function requests({ server, filters, history, botStart, kind, page }) {
     reportUrl: history ? '/api/report' : '/api/report?' + query,
     historyUrl: history ? '/api/history?' + query : null,
     version: reportVersion(server, history),
+    historyVersion: kind === 'margins' && server.asof
+      ? server.asof + '/' + (server.live?.marginRevision ?? 0) : server.asof,
   };
 }

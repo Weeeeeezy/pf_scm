@@ -41,9 +41,15 @@ def main():
         print("Нет данных. Выполни python -m analytics sync", file=sys.stderr)
         return 1
     r = calculator.report(book)
+    calls = r["calls"]
+    if calls:
+        calls = {k: v for k, v in calls.items() if k != "rows"}
+        if calls["comparison"]:
+            calls["comparison"] = {k: v for k, v in calls["comparison"].items() if k != "rows"}
     print(database.encode(dict(utc=datetime.fromtimestamp(book["asof"]/1000, timezone.utc).isoformat(),
         added=added, records={k: len(book[k]) for k in ("fills", "funding", "orders", "cycles")},
-        **{k: r[k] for k in ("all", "mirrored", "closed", "opened", "other", "alerts")})))
+        calls=calls,
+        **{k: r[k] for k in ("callPositions", "all", "mirrored", "closed", "opened", "other", "alerts")})))
     return 0
 
 

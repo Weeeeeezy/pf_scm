@@ -33,7 +33,8 @@ def history_page(rows, kind, page):
 
 def csv_value(key, value):
     # Wallet aliases and exchange labels are text, even when they resemble formulas.
-    if key in {"wallet", "coin", "kind", "status"} and str(value).lstrip().startswith(("=", "+", "-", "@")):
+    if (key in {"wallet", "coin", "kind", "status", "mode", "marginMode"}
+            and str(value).lstrip().startswith(("=", "+", "-", "@"))):
         return "'" + str(value)
     return value
 

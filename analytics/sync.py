@@ -1,12 +1,15 @@
 """Only a complete REST pass can advance a wallet's history cursor."""
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from decimal import InvalidOperation
+import logging
 
 from . import database
 from .collector import PublicAPI, history
-from .events import account_snapshot, is_contract, is_perp_fill
+from .events import account_snapshot, fill, is_contract, is_perp_fill
 from .matcher import build
 
+log = logging.getLogger("uvicorn.error")
 OVERLAP_MS = 5 * 60_000
 
 
@@ -32,16 +35,49 @@ def gather(api, wallet, start, end, events=None):
     return batch
 
 
+def observe(api, wallet, start, end):
+    """No orders, funding, subscriptions or fast refresh for an external wallet."""
+    data = gather(api, wallet, start, end, {(wallet.name, "fills")})
+    # Reject malformed external receipts before they can block a trading report.
+    for row in data["fills"]:
+        if is_perp_fill(row):
+            fill(wallet.name, row)
+    data["states"][""] = account_snapshot(api("clearinghouseState", user=wallet.address, dex=""))
+    return data
+
+
+def load_changes(cfg, api, pool, batch, end):
+    """Optional history. On restart or after a new fill, check recent on-chain changes."""
+    if cfg.network != "mainnet":
+        return
+    latest = {w: max((f["time"] for f in data["fills"]), default=0) for w, data in batch.items()}
+    todo = [w for w in batch if latest[w] > api.checked_fills.get(w.address, -1)]
+    if not todo:
+        return
+    try:
+        universe = api.universe()
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        log.warning("Индексы рынков для истории плеча: %s", error)
+        return
+    jobs = {w: pool.submit(api.leverage_changes, w.address, universe, end) for w in todo}
+    for w, job in jobs.items():
+        try:
+            batch[w]["changes"] = job.result()
+            batch[w]["checkedThrough"] = latest[w]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            log.warning("История плеча %s: %s", w.name, error)
+
+
 def load_settings(db, cfg, api, pool, batch, cursors):
     # A flat account has no assetPositions entry. Use its selected leverage
     # only as an explicitly labelled estimate, once per historical market.
     missing = {(r["address"], r["coin"]) for r in database.missing_settings(db, cfg)}
-    for w in cfg.wallets:
+    for w in batch:
         if w.address not in cursors:
             missing.update((w.address, r["coin"]) for r in batch[w]["fills"]
                            if r.get("feeToken") == "USDC" and is_perp_fill(r))
-    requests = [(w, c) for w in cfg.wallets for addr, c in sorted(missing)
-                if w.address == addr and not w.hedge and is_contract(c)
+    requests = [(w, c) for w in batch for addr, c in sorted(missing)
+                if w.address == addr and is_contract(c)
                 and not any(c in p for _, p in batch[w]["states"].values())]
     futures = {(w, c): pool.submit(api, "activeAssetData", user=w.address, coin=c)
                for w, c in requests[:3]}
@@ -64,17 +100,20 @@ def publish(db, cfg, batch, cursors, monitor, *, end=None):
             raise ValueError("Уже загружены более свежие данные")
         for w, data in batch.items():
             stamp = data["states"][""][0] if end is None else end
-            if monitor:
+            if monitor and w not in cfg.observers:
                 data["receipts"] = monitor.receipts_through(w.name, history_start(cursors, w), stamp)
             cursor = latest[w.address] if end is None else end
-            added.update(database.save_batch(db, cfg, w, data, cursor))
+            counts = database.save_batch(db, cfg, w, data, cursor)
+            if w not in cfg.observers:
+                added.update(counts)
         book = build(cfg, database.journal(db, cfg))
         if end is None:
             book["asof"] = max(book["asof"], *(b["states"][""][0] for b in batch.values()))
         database.cache(db, cfg, book)
     if monitor:
         for w, data in batch.items():
-            monitor.update(w.name, data["states"][""], notify=False)
+            if w not in cfg.observers:
+                monitor.update(w.name, data["states"][""], notify=False)
         monitor.recheck(book)
     return book, dict(added)
 
@@ -90,6 +129,8 @@ def sync(path, cfg, api=None, monitor=None):
             raise ValueError("Биржа вернула более ранний снимок, повторю запрос позже")
         with ThreadPoolExecutor(max_workers=4) as pool:
             jobs = {w: pool.submit(gather, api, w, history_start(cursors, w), end) for w in cfg.wallets}
+            observers = {w: pool.submit(observe, api, w, history_start(cursors, w), end)
+                         for w in cfg.observers}
             batch = {w: job.result() for w, job in jobs.items()}
             dexes.update(f["coin"].split(":")[0] for data in batch.values()
                          for f in data["fills"] if ":" in f["coin"])
@@ -100,9 +141,19 @@ def sync(path, cfg, api=None, monitor=None):
                 if snapshot[0] < end - 5000:
                     raise ValueError("Устаревший снимок счёта")
                 batch[w]["states"][dex] = snapshot
+            for w, job in observers.items():
+                try:
+                    batch[w] = job.result()
+                except (OSError, ValueError, KeyError, TypeError, InvalidOperation, AttributeError) as error:
+                    log.warning("Сверка коллов %s: %s", w.name, error)
             if isinstance(api, PublicAPI):
+                load_changes(cfg, api, pool, batch, end)
                 load_settings(db, cfg, api, pool, batch, cursors)
-        return publish(db, cfg, batch, cursors, monitor, end=end)
+        result = publish(db, cfg, batch, cursors, monitor, end=end)
+        if isinstance(api, PublicAPI):
+            api.checked_fills.update({w.address: data["checkedThrough"] for w, data in batch.items()
+                                      if "checkedThrough" in data})
+        return result
 
 
 def refresh_events(path, cfg, api, events, monitor):

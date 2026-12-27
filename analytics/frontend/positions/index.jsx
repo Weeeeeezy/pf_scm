@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Paper, TableCell as Cell, TableRow as Row, ToggleButton, ToggleButtonGroup } from '@mui/material';
 import { ChevronRight } from 'lucide-react';
 import { Account, Amount, Empty, GridTable, Pager, PAGE_SIZE, PanelHead, Quantity } from '../parts.jsx';
+import { MarginAfter } from '../margin.jsx';
 import { stamp } from '../format.js';
 import { Direction, PositionState } from './state.jsx';
 import { Details } from './details.jsx';
@@ -17,12 +18,16 @@ function Position({ cycle: c, showMatch, inspect }) {
         <span><b>{c.coin}</b><Direction cycle={c} /></span>
       </button>
     </Cell>
-    <Cell className="owner"><Account name={c.source} /></Cell>
+    <Cell className="owner"><Account name={c.source} />
+      {c.called && <small className="call-flag">По коллу</small>}</Cell>
     <Cell className="status-cell"><PositionState cycle={c} showMatch={showMatch} /></Cell>
     <Cell className="position-time">
       <span>{stamp(c.start)}</span><small>{stamp(c.end ?? c.sourceEnd)}</small>
     </Cell>
     <Cell align="right" data-label="Объём"><Quantity value={c.size} coin={c.coin} /></Cell>
+    <Cell align="right" data-label="Маржа после входа">
+      <MarginAfter fill={c.legs.find(leg => leg.uid === c.lastIncrease)} />
+    </Cell>
     <Cell align="right" className="gross" data-label="До затрат"><Amount value={c.gross} signed /></Cell>
     <Cell align="right" data-label="Комиссии"><Amount value={c.fees} /></Cell>
     <Cell align="right" className="net" data-label="Чистый PnL"><Amount value={c.net} signed />
@@ -50,7 +55,7 @@ function ContractGroup({ coin, totals, rows, section, inspect, initial }) {
         {totals.offset && ' Взаимозачёт между счетами не увеличивает оборот.'}
       </div>}
       <GridTable title={titles[section] + ' · ' + coin} className="position-list"
-        columns={['Контракт', 'Счёт и адрес', 'Статус', 'Вход / выход · UTC', '>Объём', '>До затрат', '>Комиссии', '>Чистый PnL']}>
+        columns={['Контракт', 'Счёт и адрес', 'Статус', 'Вход / выход · UTC', '>Объём', '>Маржа после входа', '>До затрат', '>Комиссии', '>Чистый PnL']}>
         {rows.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE).map(c =>
           <Position key={c.id} cycle={c} showMatch={section !== 'mirrors'} inspect={() => inspect(c.id)} />)}
       </GridTable>

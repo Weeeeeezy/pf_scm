@@ -93,6 +93,8 @@ footer span {gap: 6px}
 .metric {display: flex; flex-direction: column; gap: 9px; padding: 17px var(--pad) 16px}
 .metrics>.metric:first-child {background: linear-gradient(115deg,#222240,#181d2b 95%); border-color: #3e3a65}
 .margin-card .metric {height: 100%; cursor: help}
+.call-margin .metric {cursor: pointer; border-color: #3a3955; background: #191b2e}
+.call-margin:hover .metric,.call-margin:focus-visible .metric {border-color: var(--violet)}
 .metric-name {font-size: 13.5px; font-weight: 500; gap: 9px; color: #c4cce0}
 .metric-name svg {color: var(--violet); flex-shrink: 0}
 .metric-value {font-size: clamp(21px, 1.85vw, 29px); line-height: 1.2; letter-spacing: -.55px; font-weight: 500}
@@ -103,6 +105,12 @@ footer span {gap: 6px}
 .metric .hint {margin-top: auto}
 .hint .unit {font-size: .92em}
 .of {color: var(--muted); font-size: .78em}
+.results {display: grid; grid-template-columns: 1.4fr repeat(3, minmax(0, 1fr)); gap: 12px var(--gap);
+  align-items: center; padding: 14px var(--pad)}
+.results>div {display: grid; gap: 3px; justify-items: end; font-size: 17px}
+.results .result-scope {justify-items: start; font-size: 15px}
+.result-net {border-left: 1px solid var(--border)}
+.result-note {grid-column: 1 / -1; border-top: 1px solid var(--border); padding-top: 10px}
 .analysis {grid-template-columns: minmax(0, 1.95fr) minmax(352px, 1fr)}
 .panel-head {justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 18px var(--pad)}
 .panel-head h2 {display: flex; gap: 10px; align-items: center}
@@ -291,6 +299,10 @@ footer span {gap: 6px}
   .table-scroll .amount .unit {display: block; font-size: 10.5px}
 }
 @media (max-width: 980px) {
+  .results {grid-template-columns: repeat(3, minmax(0, 1fr))}
+  .results .result-scope {grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px}
+  .results>div {justify-items: start; font-size: 15px}
+  .result-net {border: none}
   .metrics {grid-template-columns: repeat(2, minmax(0, 1fr))}
   .analysis {grid-template-columns: minmax(0, 1.4fr) minmax(315px, 1fr)}
   .navigation .MuiTab-root {padding-inline: 10px; font-size: 13px}
@@ -392,6 +404,72 @@ footer span {gap: 6px}
   .filter {font-size: 12px}
   .detail-content .MuiTab-root {font-size: 11.5px; padding-inline: 6px}
   .metric-value .unit {display: block; margin-top: 2px}
+}
+/* The amount and its provenance stay together, including on narrow screens. */
+.margin-value {display: inline-flex; flex-direction: column; align-items: flex-end; gap: 3px}
+.margin-source {display: inline-flex; gap: 5px; align-items: center; font-size: 11.5px; white-space: nowrap}
+.margin-source.actual {color: var(--mint)}
+.margin-source.estimated {color: #f0c582}
+.margin-source::before {content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor}
+.margin-observation,.call-info {display: flex; align-items: center; gap: 16px;
+  padding: 14px var(--pad); background: #171d2c; border: 1px solid var(--border); border-radius: 12px}
+.margin-observation {justify-content: space-between}
+.margin-observation>div>small {display: block; margin-top: 5px}
+.call-flag {color: var(--violet); font-size: 11.5px; display: block; margin-top: 2px}
+.call-info p {color: #bbc5db; font-size: 13px; line-height: 1.55}
+.call-info .account {flex: 0 0 auto}
+.call-metrics {grid-template-columns: repeat(4, minmax(0, 1fr))}
+.tail-summary {display: grid; align-items: center; gap: 12px var(--gap); padding: 14px var(--pad);
+  grid-template-columns: 1.15fr 1fr minmax(0,3.8fr) 1.2fr}
+.tail-heading,.tail-value {display: grid; gap: 3px}
+.tail-value {text-align: right; font-size: 17px}
+.tail-value .amount {white-space: normal; overflow-wrap: anywhere}
+.tail-wallets {border-inline: 1px solid var(--border); padding-inline: var(--gap)}
+.tail-wallets>div {display: flex; align-items: center; justify-content: space-between; gap: 12px}
+.tail-wallets>div+div {margin-top: 12px}
+.tail-wallets .tail-value {flex-shrink: 0}
+.tail-total b,.tail-details summary {color: var(--violet)}
+.tail-details summary {cursor: pointer; font-size: 13px; padding: 10px var(--pad); outline-offset: -3px}
+.tail-details summary:hover {background: var(--head)}
+.journal-head .MuiTabs-root {max-width: 100%}
+@media (max-width: 1220px) {
+  .bar {gap: 20px}
+  .navigation .MuiTab-root {padding-inline: 9px}
+  .position-list .account .long-address {display: none}
+  .position-list .account .short-address {display: inline}
+}
+@media (max-width: 1100px) {
+  .tail-summary {grid-template-columns: repeat(3, minmax(0,1fr))}
+  .tail-wallets {grid-column: 1 / -1; grid-row: 2; border-inline: 0; border-top: 1px solid var(--border);
+    padding: 12px 0 0}
+}
+@media (max-width: 1040px) {
+  .call-metrics {grid-template-columns: repeat(2, minmax(0, 1fr))}
+  .call-info {align-items: flex-start; flex-direction: column; gap: 10px}
+  .call-info code {white-space: normal; overflow-wrap: anywhere}
+  .position-list .MuiTableCell-root {padding-inline: 6px}
+}
+@media (max-width: 860px) {
+  .position .margin-value {align-items: flex-start}
+  .position .margin-source {display: inline-flex}
+  .position .owner .call-flag {display: inline-block; margin-top: 4px}
+}
+@media (max-width: 570px) {
+  .tail-summary {grid-template-columns: repeat(2, minmax(0,1fr)); padding: 13px}
+  .tail-heading {grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between}
+  .tail-wallets {grid-row: 3}
+  .tail-wallets>div {flex-wrap: wrap; gap: 6px}
+  .tail-summary>.tail-value:not(.tail-total) {text-align: left}
+  .tail-wallets .tail-value {display: flex; align-items: center; justify-content: space-between; width: 100%}
+  .results {grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 13px}
+  .results .result-net {grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between;
+    border-top: 1px solid var(--border); padding-top: 10px}
+  .results .amount {white-space: normal; overflow-wrap: anywhere}
+  .results small {font-size: 11.5px}
+  .margin-observation {flex-direction: column; align-items: flex-start; gap: 8px}
+  .margin-observation .margin-value {align-items: flex-start}
+  .navigation .MuiTab-root {padding-inline: 4px; font-size: 11.5px}
+  .position .net {grid-column: 1 / -1}
 }
 @media (prefers-reduced-motion: reduce) {
   .spinning {animation: none}

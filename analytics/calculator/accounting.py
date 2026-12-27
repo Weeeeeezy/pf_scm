@@ -26,8 +26,9 @@ def total(legs, funding, marks, incomplete=False, offsets=()):
     missing = any(q and coin not in marks for coin, q in qty.items())
     valuation = sum((q * D(marks.get(coin, 0)) for coin, q in qty.items()), ZERO)
     gross = None if incomplete or missing else flow + valuation
+    net = None if gross is None else gross - fee + payments
     return dict(count=count, volume=volume, gross=gross, fees=fee, builder=builder,
-                funding=payments, net=None if gross is None else gross-fee+payments,
+                funding=payments, net=net, netLoss=None if net is None else max(ZERO, -net),
                 positions={k: q for k, q in qty.items() if q})
 
 
@@ -70,6 +71,27 @@ def summary(cycles, book, incomplete=False):
     result["hedgeFees"] = result["fees"] - result["pumpFees"]
     result["costPer1000"] = (-result["net"] * 1000 / pump_volume
                              if pump_volume and result["net"] is not None else None)
+    return result
+
+
+def portfolio(cycles, book, by_id, incomplete=False):
+    """Split closed position results only after fees, funding and hedge allocation."""
+    result = summary(cycles, book, incomplete)
+    closed = []
+    for c in cycles:
+        if c["end"] is None or c["status"] == "UNASSIGNED":
+            continue
+        # A call can select an addition to a position opened before the date filter.
+        item = by_id.get(c["id"])
+        closed.append(item["net"] if item else cycle_total([c], book)["net"])
+    complete = not incomplete and None not in closed
+    losses = [-net for net in closed if net is not None and net < 0]
+    gains = [net for net in closed if net is not None and net > 0]
+    result["closedBreakdown"] = dict(
+        count=len(closed), losses=sum(losses, ZERO) if complete else None,
+        gains=sum(gains, ZERO) if complete else None,
+        losingCount=len(losses) if complete else None, winningCount=len(gains) if complete else None,
+    )
     return result
 
 

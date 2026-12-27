@@ -2,11 +2,12 @@ import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Alert, AppBar, CssBaseline, StyledEngineProvider, Tab, Tabs, ThemeProvider, Tooltip,
   createTheme } from '@mui/material';
-import { History, LayoutGrid, Link2, Unlink2, WalletCards, RefreshCw, ShieldCheck } from 'lucide-react';
+import { History, LayoutGrid, Link2, RadioTower, Unlink2, WalletCards, RefreshCw, ShieldCheck } from 'lucide-react';
 import { AccountsProvider, Empty } from './parts.jsx';
-import { Metrics, Chart, Costs } from './summary.jsx';
+import { Metrics, Chart, Costs, Results } from './summary.jsx';
 import { Positions } from './positions/index.jsx';
 import { Wallets } from './wallets.jsx';
+import { Calls } from './calls.jsx';
 import { Ledger } from './ledger.jsx';
 import { LivePositions, useBotStart } from './live.jsx';
 import { Filters, initialFilters } from './filters.jsx';
@@ -32,7 +33,7 @@ const theme = createTheme({
 });
 const pages = {
   overview: ['Обзор', LayoutGrid], mirrors: ['Зеркала', Link2], other: ['Расхождения', Unlink2],
-  wallets: ['Счета', WalletCards], history: ['История', History],
+  calls: ['Коллы', RadioTower], wallets: ['Счета', WalletCards], history: ['История', History],
 };
 const route = () => Object.hasOwn(pages, location.hash.slice(1)) ? location.hash.slice(1) : 'overview';
 
@@ -60,8 +61,11 @@ function Bar({ section, server, network }) {
 }
 
 function Report({ section, server, data, filters, reportUrl, saveBoundary }) {
+  const mirrors = section === 'mirrors';
+  const totals = mirrors ? data.mirrored : section === 'other' ? data.other : data.all;
   return <>
     <Metrics section={section} data={data} />
+    <Results totals={totals} />
     {section === 'wallets' && data.all.offset ? <Alert severity="info">
       Сводка учитывает взаимозачёт. В таблице по счетам показаны только исполнения и фандинг.
       При фильтрации сумма строк может отличаться от расчётного итога.
@@ -72,8 +76,8 @@ function Report({ section, server, data, filters, reportUrl, saveBoundary }) {
       session={data.session} asof={data.asof} saveBoundary={saveBoundary} />}
     {section === 'wallets' ? <Wallets data={data} /> : <>
       {section !== 'other' && <div className="analysis">
-        <Chart rows={section === 'mirrors' ? data.mirrorCurve : data.curve} addresses={data.addresses} />
-        <Costs costs={data.mirrored} />
+        <Chart rows={mirrors ? data.mirrorCurve : data.curve} addresses={data.addresses} />
+        <Costs costs={totals} mirrors={mirrors} />
       </div>}
       <Positions key={section + reportUrl} section={section} data={data} />
     </>}
@@ -121,11 +125,13 @@ function Dashboard({ server }) {
         : <AccountsProvider addresses={data.addresses}>
           {history ? <Ledger data={journal} url={historyUrl} kind={kind}
             setKind={v => { setKind(v); setPage(1); }} page={page} setPage={setPage} /> :
+            section === 'calls' ? <Calls key={reportUrl} calls={data.calls} totals={data.callPositions} sources={data.sources} /> :
             <Report section={section} server={server} data={data} filters={filters}
               reportUrl={reportUrl} saveBoundary={saveBoundary} />}
         </AccountsProvider>}
       <footer>
         <span>{history ? 'Время события в UTC · У ордера может быть несколько статусов'
+          : section === 'calls' ? 'Период по времени входа или добора на Pump.fun в UTC'
           : 'Период по дате входа в UTC' + (data ? ' · Окно сопоставления ' + data.window + ' с' : '')}</span>
         <span><ShieldCheck size={15} />Только чтение</span>
       </footer>

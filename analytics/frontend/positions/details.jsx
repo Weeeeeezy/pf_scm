@@ -3,6 +3,7 @@ import { Alert, Drawer, IconButton, Tab, Tabs, TableCell as Cell, TableRow as Ro
 import { MoveRight, X } from 'lucide-react';
 import { Account, Amount, GridTable, Quantity } from '../parts.jsx';
 import { Fills, Time } from '../fills.jsx';
+import { MarginAfter } from '../margin.jsx';
 import { number, stamp } from '../format.js';
 import { Direction, PositionState } from './state.jsx';
 
@@ -25,6 +26,7 @@ function Pairs({ cycle }) {
 
 export function Details({ cycle: c, hedge, close }) {
   const [view, setView] = useState(c.pairs.length ? 'pairs' : 'fills');
+  const last = c.legs.find(leg => leg.uid === c.lastIncrease);
   const paired = view === 'pairs' && c.pairs.length > 0;
   return <Drawer anchor="right" open onClose={close} className="details"
     slotProps={{ paper: { role: 'dialog', 'aria-label': 'Детали позиции' } }}>
@@ -66,6 +68,16 @@ export function Details({ cycle: c, hedge, close }) {
           <Cell align="right"><Amount value={o.price} digits={10} /></Cell>
         </Row>)}
       </GridTable>}
+      {last && <div className="margin-observation">
+        <div>
+          <b>Маржа позиции после последнего входа или добора</b>
+          <small>{last.marginKind === 'actual'
+            ? <>Снимок биржи · {stamp(last.marginTime, true)} UTC · {last.marginMode || '—'} · цена оценки <Amount value={last.marginMark} digits={10} /></>
+            : last.marginKind === 'estimated' ? 'Снимка биржи нет. Расчёт по размеру позиции, цене исполнения и плечу.'
+              : 'Нет подходящего снимка и данных о плече.'}</small>
+        </div>
+        <MarginAfter fill={last} detailed />
+      </div>}
       <div className="detail-metrics">
         <div><small>Чистый PnL</small><Amount value={c.net} signed /></div>
         <div><small>Оборот</small><Amount value={c.volume} /></div>
@@ -74,7 +86,7 @@ export function Details({ cycle: c, hedge, close }) {
         <div><small>Комиссии хеджа</small><Amount value={c.hedgeFees} /></div>
         <div><small>Фандинг</small><Amount value={c.funding} signed digits={8} /></div>
         {c.source !== hedge && c.pumpMargin && <>
-          <div><small>Маржа входов Pump.fun ≈</small><Amount value={c.pumpMargin.entry} /></div>
+          <div><small>Входы по цене исполнения ≈</small><Amount value={c.pumpMargin.entry} /></div>
           <div><small>С выходами ≈</small><Amount value={c.pumpMargin.turnover} /></div>
           <div><small>Плечо Pump.fun ≈</small>
             {[...new Set(c.legs.filter(f => f.wallet === c.source && f.leverage).map(f => f.leverage + '×'))].join(', ') || '—'}
@@ -90,7 +102,10 @@ export function Details({ cycle: c, hedge, close }) {
         {c.pairs.length > 0 && <Tab value="pairs" label={'Сопоставления · ' + c.pairs.length} />}
         <Tab value="fills" label={'Все исполнения · ' + c.legs.length} />
       </Tabs>
-      {paired ? <Pairs cycle={c} /> : <Fills rows={c.legs} />}
+      {paired ? <Pairs cycle={c} /> : <>
+        <small>Маржа после исполнения относится ко всей оставшейся позиции на счёте. Значения по строкам не суммируются.</small>
+        <Fills rows={c.legs} />
+      </>}
     </div>
   </Drawer>;
 }

@@ -7,6 +7,7 @@ import sqlite3
 
 from .events import event_id
 from .matcher import REPORT_VERSION, build
+from .margins import SNAPSHOT_WINDOW_MS
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS wallets(
@@ -27,7 +28,17 @@ CREATE TABLE IF NOT EXISTS sync_state(
 CREATE TABLE IF NOT EXISTS position_snapshots(
  wallet INTEGER NOT NULL REFERENCES wallets(id), dex TEXT NOT NULL,
  time INTEGER NOT NULL, positions TEXT NOT NULL, PRIMARY KEY(wallet,dex));
+CREATE TABLE IF NOT EXISTS margin_snapshots(
+ wallet INTEGER NOT NULL REFERENCES wallets(id), coin TEXT NOT NULL, time INTEGER NOT NULL,
+ dex TEXT NOT NULL, size TEXT NOT NULL, mark TEXT NOT NULL, margin_used TEXT NOT NULL,
+ leverage INTEGER, mode TEXT,
+ PRIMARY KEY(wallet,coin,time,dex)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS margin_time ON margin_snapshots(time DESC,wallet,coin,dex);
 CREATE TABLE IF NOT EXISTS leverage_samples(
+ wallet INTEGER NOT NULL REFERENCES wallets(id), coin TEXT NOT NULL,
+ time INTEGER NOT NULL, factor INTEGER NOT NULL, mode TEXT,
+ PRIMARY KEY(wallet,coin,time)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS leverage_changes(
  wallet INTEGER NOT NULL REFERENCES wallets(id), coin TEXT NOT NULL,
  time INTEGER NOT NULL, factor INTEGER NOT NULL, mode TEXT,
  PRIMARY KEY(wallet,coin,time)) WITHOUT ROWID;
@@ -70,6 +81,10 @@ def initialize(path, backup=False):
                 with closing(sqlite3.connect(tmp)) as copy:
                     db.backup(copy)
                 tmp.replace(dest)
+        # Keep the last genuine observation when an older database is opened.
+        with db:
+            for row in db.execute("SELECT * FROM position_snapshots"):
+                save_margins(db, row["wallet"], row["dex"], row["time"], json.loads(row["positions"]))
 
 
 def report_time(db, cfg):
@@ -88,15 +103,17 @@ def saved_snapshots(db, cfg):
 
 
 def watermarks(db, cfg):
+    # Observers only fetch fills. Promoting one to a source needs a full first sync.
+    observers = {w.address for w in cfg.observers}
     return {r["address"]: r["through_ms"] for r in db.execute(
-        "SELECT address,through_ms FROM sync_state s JOIN wallets w ON w.id=s.wallet WHERE network=?",
-        (cfg.network,))}
+        "SELECT address,role,through_ms FROM sync_state s JOIN wallets w ON w.id=s.wallet WHERE network=?",
+        (cfg.network,)) if r["role"] != "observer" or r["address"] in observers}
 
 
 def known_dexes(db, cfg):
     return {r[0].split(":")[0] for r in db.execute(
         "SELECT DISTINCT coin FROM fills f JOIN wallets w ON w.id=f.wallet "
-        "WHERE network=? AND instr(coin,':')>0", (cfg.network,))}
+        "WHERE network=? AND role<>'observer' AND instr(coin,':')>0", (cfg.network,))}
 
 
 def missing_settings(db, cfg):
@@ -117,12 +134,87 @@ def sample(db, wid, coin, stamp, factor, mode):
     db.execute("INSERT INTO leverage_samples VALUES(?,?,?,?,?)", (wid, coin, stamp, factor, mode))
 
 
-def save_batch(db, cfg, w, batch, end):
+def wallet_id(db, cfg, w):
+    role = "observer" if w in cfg.observers else "hedge" if w.hedge else "source"
     db.execute("INSERT INTO wallets(network,address,name,role) VALUES(?,?,?,?) "
-               "ON CONFLICT(network,address) DO UPDATE SET name=excluded.name,role=excluded.role",
-               (cfg.network, w.address, w.name, "hedge" if w.hedge else "source"))
-    wid = db.execute("SELECT id FROM wallets WHERE network=? AND address=?",
-                     (cfg.network, w.address)).fetchone()[0]
+               "ON CONFLICT(network,address) DO UPDATE SET name=excluded.name,role=excluded.role "
+               "WHERE wallets.name<>excluded.name OR wallets.role<>excluded.role",
+               (cfg.network, w.address, w.name, role))
+    return db.execute("SELECT id FROM wallets WHERE network=? AND address=?",
+                      (cfg.network, w.address)).fetchone()[0]
+
+
+def save_margins(db, wid, dex, stamp, positions):
+    """The exchange timestamp identifies a sample across REST and WebSocket."""
+    db.executemany(
+        "INSERT INTO margin_snapshots(wallet,coin,time,dex,size,mark,margin_used,leverage,mode) "
+        "VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(wallet,coin,time,dex) DO NOTHING",
+        ((wid, coin, stamp, dex, p["size"], p["mark"], p["marginUsed"], p.get("leverage"), p.get("mode"))
+         for coin, p in positions.items() if p.get("marginUsed") is not None))
+
+
+def record_live_margins(path, cfg, wallet, stamp, positions):
+    """Persist short-lived positions even if the next REST pass already sees a flat wallet."""
+    with connect(path) as db, db:
+        # Only a complete sync can promote an external account and its cursor.
+        existing = db.execute("SELECT id FROM wallets WHERE network=? AND address=?",
+                              (cfg.network, wallet.address)).fetchone()
+        wid = existing[0] if existing else wallet_id(db, cfg, wallet)
+        save_margins(db, wid, "", stamp, positions)
+        for coin, p in positions.items():
+            sample(db, wid, coin, stamp, p.get("leverage"), p.get("mode"))
+
+
+def margins_near_fills(db, wid):
+    # CROSS JOIN keeps fills as the outer loop in SQLite. Each fill probes a
+    # short indexed window even after months of position observations.
+    rows = db.execute(
+        "SELECT DISTINCT m.coin, m.time, m.size, m.mark, m.margin_used AS marginUsed, m.leverage, m.mode "
+        "FROM fills f CROSS JOIN margin_snapshots m ON m.wallet=f.wallet AND m.coin=f.coin "
+        "AND m.time BETWEEN f.time AND f.time+? "
+        "AND m.dex=CASE WHEN instr(f.coin, ':')>0 THEN substr(f.coin, 1, instr(f.coin, ':')-1) ELSE '' END "
+        "WHERE f.wallet=? ORDER BY m.coin,m.time", (SNAPSHOT_WINDOW_MS, wid))
+    samples = {}
+    for row in rows:
+        samples.setdefault(row["coin"], []).append(dict(row))
+    return samples
+
+
+def margin_history(db, cfg, wallet, coin, since, until, *, limit=None, offset=0):
+    """Paginate the independent observation log, including samples between executions."""
+    names = {w.address: w.name for w in cfg.wallets if not wallet or w.name == wallet}
+    if not names:
+        return 0, []
+    params = [cfg.network, *names]
+    clauses = ["w.network=?", "w.address IN (" + ",".join("?" for _ in names) + ")"]
+    for clause, value in (("m.coin=?", coin or None), ("m.time>=?", since), ("m.time<?", until)):
+        if value is not None:
+            clauses.append(clause)
+            params.append(value)
+    where = " WHERE " + " AND ".join(clauses)
+    with db:
+        db.execute("BEGIN")
+        count = db.execute("SELECT COUNT(*) FROM margin_snapshots m JOIN wallets w ON w.id=m.wallet"
+                           + where, params).fetchone()[0]
+        if offset >= count:
+            return count, []
+        # Read the newest samples first via margin_time for the unfiltered feed.
+        # With a specific account or contract, let SQLite use the primary key.
+        join = "CROSS JOIN" if limit is not None and not wallet and not coin else "JOIN"
+        select = ("SELECT w.address,m.time,m.coin,m.size,m.mark,m.margin_used AS marginUsed,m.leverage,m.mode "
+                  f"FROM margin_snapshots m {join} wallets w ON w.id=m.wallet"
+                  + where + " ORDER BY m.time DESC,m.wallet,m.coin,m.dex")
+        if limit is not None:
+            select += " LIMIT ? OFFSET ?"
+            params.extend([limit, offset])
+        rows = [dict(r) for r in db.execute(select, params)]
+    for row in rows:
+        row["wallet"] = names[row.pop("address")]
+    return count, rows
+
+
+def save_batch(db, cfg, w, batch, end):
+    wid = wallet_id(db, cfg, w)
     old = db.execute("SELECT warnings FROM sync_state WHERE wallet=?", (wid,)).fetchone()
     alerts = set(json.loads(old[0]) if old else []) | set(batch["alerts"])
     counts = {}
@@ -147,9 +239,12 @@ def save_batch(db, cfg, w, batch, end):
             "INSERT INTO fills VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
             ((wid, *event_id("userFills", r), encode(dict(r, _streamed=True)))
              for r in batch["receipts"])).rowcount
+    db.executemany("INSERT INTO leverage_changes VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING",
+                   ((wid, *change) for change in batch.get("changes", ())))
     for coin, lev in batch.get("settings", {}).items():
         sample(db, wid, coin, end, lev.get("value"), lev.get("type"))
     for dex, (stamp, positions) in batch["states"].items():
+        save_margins(db, wid, dex, stamp, positions)
         for coin, p in positions.items():
             sample(db, wid, coin, stamp, p.get("leverage"), p.get("mode"))
         db.execute("INSERT INTO position_snapshots VALUES(?,?,?,?) ON CONFLICT(wallet,dex) "
@@ -163,11 +258,13 @@ def save_batch(db, cfg, w, batch, end):
 
 def journal(db, cfg):
     result = {}
-    for wallet in cfg.wallets:
+    for wallet in cfg.wallets + cfg.observers:
         row = db.execute("SELECT w.id,s.through_ms,s.warnings FROM wallets w "
                          "JOIN sync_state s ON w.id=s.wallet WHERE network=? AND address=?",
                          (cfg.network, wallet.address)).fetchone()
         if not row:
+            if wallet in cfg.observers:
+                continue
             raise ValueError(f"{wallet.name}: нет синхронизации")
         wid = row["id"]
         data = {"through": row["through_ms"], "alerts": json.loads(row["warnings"])}
@@ -176,9 +273,13 @@ def journal(db, cfg):
                 f"SELECT raw FROM {table} WHERE wallet=? ORDER BY time", (wid,))]
         data["states"] = {r["dex"]: (r["time"], json.loads(r["positions"])) for r in db.execute(
             "SELECT * FROM position_snapshots WHERE wallet=?", (wid,))}
+        data["margins"] = margins_near_fills(db, wid)
         data["leverage"] = {}
         for r in db.execute("SELECT * FROM leverage_samples WHERE wallet=? ORDER BY coin,time", (wid,)):
             data["leverage"].setdefault(r["coin"], []).append((r["time"], r["factor"]))
+        data["changes"] = {}
+        for r in db.execute("SELECT * FROM leverage_changes WHERE wallet=? ORDER BY coin,time", (wid,)):
+            data["changes"].setdefault(r["coin"], []).append((r["time"], r["factor"]))
         result[wallet.name] = data
     return result
 
@@ -207,7 +308,9 @@ def load_book(db, cfg):
             return None
         book = json.loads(row[0])
         if (book.get("version") != REPORT_VERSION or book["wallets"] != cfg.accounts
-                or book.get("window") != cfg.match_seconds):
+                or book.get("window") != cfg.match_seconds or book.get("callLeader") != cfg.call_leader
+                or book.get("callExcluded") != cfg.call_excluded
+                or book.get("observerAddresses") != cfg.observer_addresses):
             # Rebuild legacy associations from original receipts, even offline.
             return build(cfg, journal(db, cfg))
         book["cycles"] = [json.loads(r[0]) for r in db.execute(

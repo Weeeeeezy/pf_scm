@@ -2,6 +2,8 @@
 network = "mainnet"
 match_seconds = 30
 refresh_seconds = 60
+# Имя источника, за которым следуют остальные. Без настройки коллы отключены.
+# call_leader = "Pump1"
 
 [hedge]
 name = "Hyper"
@@ -10,4 +12,11 @@ address = ""
 # Добавьте по одному блоку [[sources]] на каждый счёт Pump.fun.
 [[sources]]
 name = "Pump1"
+# Для исключения только из оборота коллов раскомментируйте следующую строку.
+# exclude_from_calls = true
 address = ""
+
+# Необязательно. Укажите call_leader и внешний адрес только для сверки коллов.
+# [[call_observers]]
+# name = "External"
+# address = ""

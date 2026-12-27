@@ -66,8 +66,10 @@ def settings(positions):
 
 class Monitor:
     def __init__(self, path, cfg, wake):
-        self.cfg, self.wake = cfg, wake
+        self.path, self.cfg, self.wake = path, cfg, wake
+        self.wallets = {w.name: w for w in cfg.wallets}
         self.lock = Lock()
+        self.margin_revision = 0
         self.seen, self.pending = {}, set()
         self.receipts = {w.name: {} for w in cfg.wallets}
         self.retries = {}
@@ -127,18 +129,30 @@ class Monitor:
                 return
             self.snapshots[name] = snapshot
             self.seen[name] = monotonic()
-            if notify and prev and settings(prev[1]) != settings(snapshot[1]):
+            before = prev[1] if prev else {}
+            changed = {coin: p for coin, p in snapshot[1].items()
+                       if p.get("marginUsed") is not None and p != before.get(coin)}
+            first_margin = any(before.get(c, {}).get("marginUsed") is None for c in changed)
+            if notify and prev and (settings(before) != settings(snapshot[1]) or first_margin):
                 # Changes can arrive before userFills. Also recover if only REST is available.
                 old = {c: p["size"] for c, p in prev[1].items()}
                 new = {c: p["size"] for c, p in snapshot[1].items()}
                 self.pending.add((name, "fills" if new != old else "settings"))
                 self.wake.set()
+        # Never hold the monitor lock while waiting for the SQLite writer. A
+        # published REST batch has already persisted the exact same observation.
+        if notify and changed:
+            database.record_live_margins(self.path, self.cfg, self.wallets[name], snapshot[0], changed)
+            # Notify the history tab only after the independent write commits.
+            with self.lock:
+                self.margin_revision += 1
 
     def current(self):
         with self.lock:
             fresh = all(monotonic() - self.seen.get(w.name, -1e20) <= MAX_AGE for w in self.cfg.wallets)
             snapshots = self.snapshots.copy()
-        return compare(self.cfg, snapshots, fresh)
+            revision = self.margin_revision
+        return dict(compare(self.cfg, snapshots, fresh), marginRevision=revision)
 
     def drain(self):
         with self.lock:

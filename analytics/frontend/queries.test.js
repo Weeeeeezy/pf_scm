@@ -43,3 +43,12 @@ test('entry time and inclusive day filters use exchange UTC', () => {
   assert.equal(range.toString(), params({ period: '1' }, entry).toString());
   assert.equal(+range.get('until'), Date.parse('2026-12-28T00:00:00Z'));
 });
+
+test('live margin samples update just the margin history between syncs', () => {
+  function query(kind, marginRevision) {
+    return requests({ ...options, kind, history: true, server: { asof: 100, live: { marginRevision } } });
+  }
+  assert.notEqual(query('margins', 1).historyVersion, query('margins', 2).historyVersion);
+  assert.equal(query('margins', 1).version, query('margins', 2).version);
+  assert.equal(query('fills', 1).historyVersion, query('fills', 2).historyVersion);
+});

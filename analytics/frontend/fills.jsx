@@ -1,5 +1,6 @@
 import { TableCell as Cell, TableRow as Row } from '@mui/material';
 import { Account, Amount, GridTable, Quantity } from './parts.jsx';
+import { MarginAfter } from './margin.jsx';
 import { stamp } from './format.js';
 
 export function Time({ value, precise = true }) {
@@ -13,7 +14,7 @@ export function Side({ buy }) {
 
 export function Fills({ rows }) {
   return <GridTable title="Исполнения" columns={['Время UTC', 'Счёт и адрес', 'Сторона',
-    '>Объём', '>Цена', '>Плечо ≈', '>Комиссия', '>Из неё builder', '>ID ордера']}>
+    '>Объём', '>Цена', '>Плечо', '>Маржа после', '>Комиссия', '>Из неё builder', '>ID ордера']}>
     {rows.map((r, i) => <Row key={r.uid || i}>
       <Cell><Time value={r.time} /></Cell>
       <Cell><Account name={r.wallet} /></Cell><Cell><Side buy={+r.qty > 0} /></Cell>
@@ -21,8 +22,10 @@ export function Fills({ rows }) {
         {r.shared && <small className="share">из <Quantity value={Math.abs(+r.originalQty)} coin={r.coin} /></small>}
       </Cell>
       <Cell align="right"><Amount value={r.price} digits={10} /></Cell>
-      <Cell align="right" title={r.leverageTime ? 'Снимок ' + stamp(r.leverageTime) + ' UTC' : ''}>
-        {r.leverage ? r.leverage + '×' : '—'}</Cell>
+      <Cell align="right" title={r.leverageTime
+        ? (r.leverageFromAction ? 'Смена плеча ' : 'Снимок ') + stamp(r.leverageTime, true) + ' UTC' : ''}>
+        {r.leverage ? (r.historicalEstimate ? '≈ ' : '') + r.leverage + '×' : '—'}</Cell>
+      <Cell align="right"><MarginAfter fill={r} detailed showLeverage={false} /></Cell>
       <Cell align="right"><Amount value={r.fee} unit={r.token} digits={8} /></Cell>
       <Cell align="right"><Amount value={r.builder} unit={r.token} digits={8} /></Cell>
       <Cell align="right"><code>{r.oid}</code></Cell>

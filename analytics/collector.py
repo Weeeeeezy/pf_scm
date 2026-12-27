@@ -16,7 +16,33 @@ log = logging.getLogger(__name__)
 class PublicAPI:
     def __init__(self, cfg):
         self.url = "https://" + cfg.host + "/info"
+        self.checked_fills = {}  # Exchange time of the latest fill checked per user.
         self.tls = ssl.create_default_context(cafile=certifi.where())
+
+    def _public(self, url, kind, **params):
+        payload = json.dumps(dict(type=kind, **params)).encode()
+        request = urllib.request.Request(url, payload, {"Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=4, context=self.tls) as response:
+            return json.load(response)
+
+    def universe(self):
+        return [r["name"] for r in self._public(self.url, "meta")["universe"]]
+
+    def leverage_changes(self, address, universe, end):
+        """Only successful account-level leverage changes for the default mainnet market."""
+        data = self._public("https://rpc.hyperliquid.xyz/explorer", "userDetails", user=address)
+        changes = []
+        for tx in data["txs"]:
+            action = tx.get("action") or {}
+            if (tx.get("error") or tx["user"].lower() != address or tx["time"] > end
+                    or action.get("type") != "updateLeverage"):
+                continue
+            index, factor = action["asset"], action["leverage"]
+            if (type(index) is int and 0 <= index < len(universe)
+                    and type(factor) is int and factor > 0):
+                changes.append((universe[index], tx["time"], factor,
+                                "cross" if action["isCross"] else "isolated"))
+        return changes
 
     def __call__(self, kind, **params):
         if kind not in {"userFillsByTime", "userFunding", "clearinghouseState", "historicalOrders", "activeAssetData"}:

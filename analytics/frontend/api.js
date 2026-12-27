@@ -43,9 +43,9 @@ function useData(url, asof) {
 
 export function useReports(options) {
   const { server, history } = options;
-  const { reportUrl, historyUrl, invalid, version } = requests(options);
+  const { reportUrl, historyUrl, invalid, version, historyVersion } = requests(options);
   const current = useData(invalid ? null : reportUrl, version);
-  const journal = useData(invalid ? null : historyUrl, server.asof);
+  const journal = useData(invalid ? null : historyUrl, historyVersion);
   const data = server.asof ? current.data : null;
   const loading = !data || current.url !== reportUrl || (history && journal.url !== historyUrl);
   const messages = [server.error, current.error, history && journal.error,

@@ -7,7 +7,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import calculator, database
-from .calculator.history import KINDS, export_csv, history_page
+from .calculator.history import KINDS, PAGE_SIZE, export_csv, history_page
 from .config import ROOT
 from .runtime import Runtime
 from .session import since_start
@@ -65,13 +65,22 @@ def create_app(path, cfg, offline=False, stream=True):
         return json_response(data)
 
     @app.get("/api/history")
-    def history(kind: str = Query("fills", pattern=f"^({'|'.join(KINDS)})$"), wallet: str = "",
+    def history(kind: str = Query("fills", pattern=f"^({'|'.join(KINDS)}|margins)$"), wallet: str = "",
                 coin: str = "", since: int | None = None, until: int | None = None,
                 page: int = Query(1, ge=1), export: bool = False):
-        book = current()
-        rows = calculator.ledger(book, kind, wallet, coin, since, until) if book else []
-        if not export:
-            return json_response(history_page(rows, kind, page))
+        if kind == "margins":
+            with database.connect(path) as db:
+                count, rows = database.margin_history(
+                    db, cfg, wallet, coin, since, until,
+                    limit=None if export else PAGE_SIZE, offset=(page - 1) * PAGE_SIZE,
+                )
+            if not export:
+                return json_response(dict(count=count, rows=rows, amounts={}))
+        else:
+            book = current()
+            rows = calculator.ledger(book, kind, wallet, coin, since, until) if book else []
+            if not export:
+                return json_response(history_page(rows, kind, page))
         return Response(export_csv(rows), media_type="text/csv",
                         headers={"Content-Disposition": f'attachment; filename="{kind}.csv"'})
 
