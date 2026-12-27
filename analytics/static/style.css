@@ -167,6 +167,15 @@ footer span {gap: 6px}
 .caution {color: #ffc284}
 .live-target,.no-live {padding: 10px var(--pad); color: var(--muted); font-size: 13px}
 .live-target .amount {margin-left: 6px}
+.hedge-liquidation {display: flex; flex-wrap: wrap; align-items: center; gap: 6px 24px;
+  padding: 8px var(--pad) 12px; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums}
+.hedge-liquidation .amount {color: var(--text); margin-left: 4px}
+.liq-distance {display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; color: var(--text)}
+.liq-distance b {display: inline-block; border-radius: 6px; background: #b6a8ff18;
+  padding: 3px 8px; font-weight: 500; white-space: nowrap}
+.liq-distance b.loss {background: #ff829625}
+.liq-distance b.caution {background: #ffc28420}
+.liq-distance b.unavailable {background: #ffffff0a; color: var(--muted)}
 .live-legs {background: #101520}
 .live-leg {grid-template-columns: 2fr 1fr 1fr 1fr}
 .session {border-top: 1px solid var(--border); background: #101520}

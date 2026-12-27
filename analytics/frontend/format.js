@@ -33,3 +33,15 @@ export function sessionFor(saved, scope) {
   return scope && saved?.scope === scope && Number.isSafeInteger(saved.start) && saved.start > 0
     ? saved.start : null;
 }
+
+export function liquidationLabel(distancePct, hedgeSize) {
+  if (distancePct == null) return { text: 'Нет цены', tone: 'unavailable' };
+  const distance = +distancePct;
+  if (distance <= 0) return { text: 'Порог достигнут', tone: 'loss' };
+  const move = hedgeSize > 0 ? 'Снижение' : 'Рост';
+  const percent = distance < 0.01 ? '< 0,01' : number(distance, 2, false, 2);
+  return {
+    text: move + ' на ' + percent + ' %',
+    tone: distance <= 1 ? 'loss' : distance <= 3 ? 'caution' : '',
+  };
+}

@@ -1,5 +1,5 @@
 """Hyperliquid wire format. Keep event identity identical across REST, WS and SQLite."""
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 ZERO = Decimal(0)
 
@@ -55,6 +55,17 @@ def order_status(wallet, row):
                 size=order["origSz"], price=order["limitPx"], kind=order["orderType"])
 
 
+def _liquidation_price(raw):
+    # A missing estimate must not discard the position or imply a zero threshold.
+    if raw is None:
+        return None
+    try:
+        price = number(raw)
+    except (InvalidOperation, ValueError):
+        return None
+    return str(price) if price > 0 else None
+
+
 def account_snapshot(state):
     if type(state.get("time")) is not int or state["time"] <= 0 or not isinstance(state.get("assetPositions"), list):
         raise ValueError("Неполный снимок счёта")
@@ -71,6 +82,7 @@ def account_snapshot(state):
         factor = lev.get("value")
         margin = p.get("marginUsed")
         result[p["coin"]] = dict(size=str(qty), mark=str(value / abs(qty)),
+            liquidationPx=_liquidation_price(p.get("liquidationPx")),
             leverage=factor if type(factor) is int and factor > 0 else None,
             mode=lev.get("type"), marginUsed=str(number(margin)) if margin is not None else None)
     return state["time"], result

@@ -1,5 +1,6 @@
 from decimal import Decimal as D
 import threading
+from unittest.mock import patch
 
 from analytics import calculator, database, live, sync
 from analytics.tests.fixtures import BASE, CFG, SyncTestCase
@@ -28,6 +29,77 @@ class LiveTests(SyncTestCase):
         row = live.compare(CFG, data, True)["rows"][0]
         self.assertIsNone(row["exposure"])
         self.assertEqual(row["status"], "STALE")
+
+    def test_liquidation_uses_hedge_mark_and_adverse_direction(self):
+        snapshots = {w.name: (BASE + 1, {}) for w in CFG.wallets}
+        snapshots["A"][1]["SOL"] = dict(size="2", mark="101", liquidationPx="40")
+        self.assertIsNone(live.compare(CFG, snapshots, True)["rows"][0]["hedgeLiquidation"])
+        for size, price, pct in [("-2", "218.65", "118.65"), ("2", "97.5", "2.5"),
+                                 ("2", "101", "0"), ("-2", "99", "0"), ("2", "100", "0")]:
+            with self.subTest(size=size, price=price):
+                snapshots["B"] = BASE, {"SOL": dict(size=size, mark="100", liquidationPx=price)}
+                row = live.compare(CFG, snapshots, True)["rows"][0]
+                self.assertEqual(row["mark"], D("101"))
+                self.assertEqual(row["hedgeLiquidation"],
+                                 dict(mark=D("100"), price=price, distancePct=D(pct), time=BASE))
+                self.assertIsNone(live.compare(CFG, snapshots, False)["rows"][0]["hedgeLiquidation"])
+
+    def test_missing_liquidation_price_preserves_position(self):
+        pos = dict(coin="SOL", szi="2", positionValue="200")
+        snapshots = {w.name: (BASE, {}) for w in CFG.wallets}
+        for price in [None, "", "NaN", "Infinity", "invalid", "0", "-1"]:
+            with self.subTest(price=price):
+                if price is not None:
+                    pos["liquidationPx"] = price
+                snapshots["B"] = live.account_snapshot(dict(time=BASE, assetPositions=[dict(position=pos)]))
+                row = live.compare(CFG, snapshots, True)["rows"][0]
+                self.assertEqual(row["status"], "EXTRA")
+                self.assertIsNone(row["hedgeLiquidation"]["distancePct"])
+                self.assertIsNone(row["hedgeLiquidation"]["price"])
+
+    def test_liquidation_stream_updates_without_spurious_margin_and_expires_independently(self):
+        monitor = live.Monitor(self.path, CFG, threading.Event())
+        def send(stamp, price):
+            pos = dict(coin="SOL", szi="-25.58", positionValue="1534.4163", marginUsed="306.88",
+                       liquidationPx=price)
+            state = dict(time=stamp, assetPositions=[dict(position=pos)])
+            monitor.event("clearinghouseState", dict(user=CFG.wallets[0].address, clearinghouseState=state))
+            current = monitor.current()
+            self.assertFalse(current["fresh"])  # Pump.fun not connected yet.
+            return current["rows"][0]["hedgeLiquidation"]
+
+        first = send(BASE, "131.1542046568")
+        self.assertEqual(first["mark"], D("59.985"))
+        self.assertEqual(round(first["distancePct"], 2), D("118.65"))
+        self.assertEqual(send(BASE + 1, "61.1847")["distancePct"], 2)
+        self.assertIsNone(send(BASE + 2, None)["distancePct"])
+        self.assertEqual(monitor.current()["marginRevision"], 1)
+        self.assertFalse(monitor.drain())
+        with database.connect(self.path) as db:
+            self.assertEqual(database.margin_history(db, CFG, "B", "SOL", None, None)[0], 1)
+        with patch("analytics.live.monotonic", return_value=monitor.seen["B"] + live.MAX_AGE + 1):
+            self.assertIsNone(monitor.current()["rows"][0]["hedgeLiquidation"])
+        monitor.update("B", (BASE + 3, {}))
+        self.assertEqual(monitor.current()["rows"], [])
+
+    def test_rest_quote_expires_during_sync_and_is_not_live_after_restart(self):
+        self.api.fill("B", 1, "-1")
+        def info(kind, user, **params):
+            data = self.api(kind, user, **params)
+            if kind == "clearinghouseState" and data["assetPositions"]:
+                data["assetPositions"][0]["position"]["liquidationPx"] = "75"
+            return data
+        monitor = live.Monitor(self.path, CFG, threading.Event())
+        with patch("analytics.sync.monotonic", return_value=100):
+            sync.sync(self.path, CFG, info, monitor)
+        with patch("analytics.live.monotonic", return_value=100 + live.MAX_AGE + 1):
+            self.assertIsNone(monitor.current()["rows"][0]["hedgeLiquidation"])
+        restart = live.Monitor(self.path, CFG, threading.Event())
+        self.assertIsNone(restart.current()["rows"][0]["hedgeLiquidation"])
+        self.api.now += 1000
+        _, added = sync.sync(self.path, CFG, info, restart)
+        self.assertEqual(added["fills"], 0)
+        self.assertEqual(restart.current()["rows"][0]["hedgeLiquidation"]["price"], "75")
 
     def test_wrong_side_partial_oversized_and_unrelated_hedge(self):
         def pos(qty):

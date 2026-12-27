@@ -12,7 +12,18 @@ MAX_AGE = 12
 MAX_SKEW_MS = 5000
 
 
-def compare(cfg, snapshots, fresh):
+def _hedge_liquidation(hedge):
+    # Both prices must be from the same Hyper snapshot, even if a source tick is newer.
+    mark = number(hedge["mark"])
+    price = hedge.get("liquidationPx")
+    distance = None
+    if price is not None:
+        gap = mark - number(price) if number(hedge["size"]) > 0 else number(price) - mark
+        distance = max(ZERO, gap) * 100 / mark
+    return dict(mark=mark, price=price, distancePct=distance, time=hedge["time"])
+
+
+def compare(cfg, snapshots, fresh, *, hedge_fresh=False):
     """Compare signed lots by coin, including orphan hedges. No offset across coins."""
     stamps = [s[0] for s in snapshots.values()]
     complete = all(w.name in snapshots for w in cfg.wallets)
@@ -54,6 +65,7 @@ def compare(cfg, snapshots, fresh):
             status = "SHORTFALL" if abs(a) > abs(b) else "EXCESS"
         rows.append(dict(coin=coin, sourceSize=a, hedgeSize=b, target=-a, status=status,
             delta=delta if valid else None, exposure=abs(delta)*mark if valid else None,
+            hedgeLiquidation=_hedge_liquidation(hedge) if hedge and (valid or hedge_fresh) else None,
             mark=mark, offset=offset, legs=legs))
     return dict(asof=min(stamps, default=None), fresh=valid, complete=complete, rows=rows,
                 pumpMargin=margins[False] if complete else None,
@@ -62,6 +74,11 @@ def compare(cfg, snapshots, fresh):
 
 def settings(positions):
     return {c: (p["size"], p.get("leverage"), p.get("mode")) for c, p in positions.items()}
+
+
+def _margin_changed(position, before):
+    fields = ("size", "mark", "marginUsed", "leverage", "mode")
+    return any(position.get(key) != before.get(key) for key in fields)
 
 
 class Monitor:
@@ -122,16 +139,16 @@ class Monitor:
                     self.pending.add((name, "retry"))
                     self.wake.set()
 
-    def update(self, name, snapshot, notify=True):
+    def update(self, name, snapshot, notify=True, *, sampled_at=None):
         with self.lock:
             prev = self.snapshots.get(name)
             if prev and snapshot[0] <= prev[0]:
                 return
             self.snapshots[name] = snapshot
-            self.seen[name] = monotonic()
+            self.seen[name] = monotonic() if sampled_at is None else sampled_at
             before = prev[1] if prev else {}
             changed = {coin: p for coin, p in snapshot[1].items()
-                       if p.get("marginUsed") is not None and p != before.get(coin)}
+                       if p.get("marginUsed") is not None and _margin_changed(p, before.get(coin, {}))}
             first_margin = any(before.get(c, {}).get("marginUsed") is None for c in changed)
             if notify and prev and (settings(before) != settings(snapshot[1]) or first_margin):
                 # Changes can arrive before userFills. Also recover if only REST is available.
@@ -149,10 +166,13 @@ class Monitor:
 
     def current(self):
         with self.lock:
-            fresh = all(monotonic() - self.seen.get(w.name, -1e20) <= MAX_AGE for w in self.cfg.wallets)
+            cutoff = monotonic() - MAX_AGE
+            recent = {name for name, seen in self.seen.items() if seen >= cutoff}
             snapshots = self.snapshots.copy()
             revision = self.margin_revision
-        return dict(compare(self.cfg, snapshots, fresh), marginRevision=revision)
+        result = compare(self.cfg, snapshots, self.wallets.keys() <= recent,
+                         hedge_fresh=self.cfg.hedge in recent)
+        return dict(result, marginRevision=revision)
 
     def drain(self):
         with self.lock:

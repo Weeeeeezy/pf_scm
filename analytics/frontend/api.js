@@ -10,19 +10,23 @@ async function request(path, signal) {
 export function useStatus() {
   const [status, setStatus] = useState({ syncing: true });
   useEffect(() => {
-    const controller = new AbortController();
-    let timer;
+    let controller, timer, stopped = false;
     async function check() {
+      controller = new AbortController();
+      // A stalled response must not leave the previous liquidation estimate on screen.
+      const timeout = setTimeout(() => controller.abort(), 5000);
       try {
         const next = await request('/api/status', controller.signal);
-        setStatus(next);
+        if (!stopped) setStatus(next);
       } catch {
-        if (!controller.signal.aborted) setStatus(old => ({ ...old, disconnected: true, error: 'Сервер недоступен' }));
+        if (!stopped) setStatus(old => ({ ...old, disconnected: true, error: 'Сервер недоступен' }));
+      } finally {
+        clearTimeout(timeout);
       }
-      if (!controller.signal.aborted) timer = setTimeout(check, 1000);
+      if (!stopped) timer = setTimeout(check, 1000);
     }
     check();
-    return () => { controller.abort(); clearTimeout(timer); };
+    return () => { stopped = true; controller.abort(); clearTimeout(timer); };
   }, []);
   return status;
 }

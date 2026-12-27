@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Alert, Button, Dialog, DialogTitle, DialogContent, DialogActions, Paper, TextField, Tooltip } from '@mui/material';
 import { ChevronDown, ChevronUp, CircleCheck, CircleAlert, Radio, Timer } from 'lucide-react';
 import { Account, Amount, Quantity } from './parts.jsx';
-import { parseStart, sessionFor, stamp } from './format.js';
+import { liquidationLabel, parseStart, sessionFor, stamp } from './format.js';
 
 const sessionKey = 'mirror.botStart';
 
@@ -28,6 +28,23 @@ const labels = {
   EXCESS: 'Хедж больше', STALE: 'Нет свежей сверки',
 };
 
+function HedgeLiquidation({ row, standalone = false }) {
+  if (!row.hedgeLiquidation) return null;
+  const { mark, price, distancePct, time } = row.hedgeLiquidation;
+  const { text, tone } = liquidationLabel(distancePct, row.hedgeSize);
+  const hint = price == null ? 'Hyperliquid не передал цену ликвидации для этой позиции.' :
+    'Движение от цены маркировки до текущей оценки Hyperliquid. Порог может меняться. ' +
+    'Подсветка панели до 3 % включительно — оранжевая, до 1 % — красная.';
+  return <Tooltip title={hint} describeChild>
+    <div className="hedge-liquidation">
+      {standalone && <b>{row.coin} · {stamp(time)} UTC</b>}
+      <span className="liq-distance">До ликвидации Hyper <b className={tone}>{text}</b></span>
+      <span>Цена маркировки <Amount value={mark} digits={10} /></span>
+      {price != null && <span>Цена ликвидации <Amount value={price} digits={10} /></span>}
+    </div>
+  </Tooltip>;
+}
+
 function Contract({ row }) {
   const [expanded, setExpanded] = useState(false);
   const ok = ['BALANCED', 'OFFSET'].includes(row.status);
@@ -48,6 +65,7 @@ function Contract({ row }) {
         <Arrow size={17} />
       </span>
     </button>
+    <HedgeLiquidation row={row} />
     {expanded && <div className="live-legs">
       <div className="live-target">
         <span>Для полного баланса <Quantity value={row.target} coin={row.coin} signed /></span>
@@ -128,7 +146,10 @@ export function LivePositions({ live, disconnected, session, asof, saveBoundary 
         </div>
       </Tooltip>}
     </div>
-    {!valid ? <Alert severity="warning">Нет одновременных свежих данных по всем счетам. Зеркальность не подтверждена.</Alert> :
+    {!valid ? <>
+      <Alert severity="warning">Нет одновременных свежих данных по всем счетам. Зеркальность не подтверждена.</Alert>
+      {!disconnected && live.rows.map(row => <HedgeLiquidation key={row.coin} row={row} standalone />)}
+    </> :
       live.rows.length ? live.rows.map(row => <Contract key={row.coin} row={row} />)
       : <div className="no-live">Сейчас нет открытых позиций.</div>}
     <Session session={session} asof={asof} saveBoundary={saveBoundary} valid={valid} />

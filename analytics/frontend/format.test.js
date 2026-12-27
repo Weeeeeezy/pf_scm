@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { addressLabel, number, parseStart, sessionFor, stamp } from './format.js';
+import { addressLabel, liquidationLabel, number, parseStart, sessionFor, stamp } from './format.js';
 
 test('bot boundary uses exchange UTC, rejects impossible and future dates', () => {
   const time = Date.parse('2026-12-27T22:32:37.222Z');
@@ -33,4 +33,13 @@ test('compact wallet label retains both ends and letter case', () => {
 
 test('precise timestamps use UTC', () => {
   assert.equal(stamp(Date.parse('2026-12-27T21:12:47.894Z'), true), '27.12 · 21:12:47.894');
+});
+
+test('hedge distance shows the adverse direction and distinguishes missing and reached thresholds', () => {
+  assert.deepEqual(liquidationLabel('118.645', '-25.58'), { text: 'Рост на 118,65 %', tone: '' });
+  assert.deepEqual(liquidationLabel('3', '5'), { text: 'Снижение на 3,00 %', tone: 'caution' });
+  assert.equal(liquidationLabel('1', '-1').tone, 'loss');
+  assert.equal(liquidationLabel('0.001', '1').text, 'Снижение на < 0,01 %');
+  assert.deepEqual(liquidationLabel('0', '1'), { text: 'Порог достигнут', tone: 'loss' });
+  assert.deepEqual(liquidationLabel(null, '1'), { text: 'Нет цены', tone: 'unavailable' });
 });

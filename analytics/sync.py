@@ -3,6 +3,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from decimal import InvalidOperation
 import logging
+from time import monotonic
 
 from . import database
 from .collector import PublicAPI, history
@@ -90,6 +91,12 @@ def load_settings(db, cfg, api, pool, batch, cursors):
             batch[w].setdefault("settings", {})[c] = lev
 
 
+def _timed_snapshot(api, wallet, dex):
+    # Loading history and committing the batch can outlast the live quote.
+    snapshot = account_snapshot(api("clearinghouseState", user=wallet.address, dex=dex))
+    return snapshot, monotonic()
+
+
 def publish(db, cfg, batch, cursors, monitor, *, end=None):
     """Commit receipts and the derived report together. Fast snapshots keep the last full cursor."""
     added = Counter()
@@ -113,7 +120,7 @@ def publish(db, cfg, batch, cursors, monitor, *, end=None):
     if monitor:
         for w, data in batch.items():
             if w not in cfg.observers:
-                monitor.update(w.name, data["states"][""], notify=False)
+                monitor.update(w.name, data["states"][""], notify=False, sampled_at=data["sampled_at"])
         monitor.recheck(book)
     return book, dict(added)
 
@@ -134,10 +141,12 @@ def sync(path, cfg, api=None, monitor=None):
             batch = {w: job.result() for w, job in jobs.items()}
             dexes.update(f["coin"].split(":")[0] for data in batch.values()
                          for f in data["fills"] if ":" in f["coin"])
-            states = {(w, dex): pool.submit(api, "clearinghouseState", user=w.address, dex=dex)
+            states = {(w, dex): pool.submit(_timed_snapshot, api, w, dex)
                       for w in cfg.wallets for dex in dexes}
             for (w, dex), job in states.items():
-                snapshot = account_snapshot(job.result())
+                snapshot, sampled_at = job.result()
+                if not dex:
+                    batch[w]["sampled_at"] = sampled_at
                 if snapshot[0] < end - 5000:
                     raise ValueError("Устаревший снимок счёта")
                 batch[w]["states"][dex] = snapshot
@@ -168,8 +177,9 @@ def refresh_events(path, cfg, api, events, monitor):
             return {}
 
         def fetch(w):
-            snapshot = account_snapshot(api("clearinghouseState", user=w.address, dex=""))
+            snapshot, sampled_at = _timed_snapshot(api, w, "")
             data = gather(api, w, history_start(cursors, w), snapshot[0], events)
+            data["sampled_at"] = sampled_at
             data["states"][""] = snapshot
             return w, data
 
