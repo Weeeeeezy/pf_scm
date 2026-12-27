@@ -86,7 +86,7 @@ def execute(mode):
           f"{sources}\nB · хедж      {cfg.hedge}\n"
           f"Контракты  {', '.join(cfg.coins) or 'все активные perps при старте'}\n"
           f"{margin}\n{triggers}\n"
-          "Хедж полного объёма · без потолка в USD и процентного лимита проскальзывания",
+          f"Хедж без потолка в USD · запас IOC {cfg.ioc_buffer_bps} б.п. от уровня стакана до округления",
           flush=True)
     try:
         engine = Engine(api, live=live)

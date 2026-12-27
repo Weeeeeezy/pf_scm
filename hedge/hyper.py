@@ -5,6 +5,7 @@ import logging
 import ssl
 import threading
 import time
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from queue import Queue
@@ -198,7 +199,7 @@ class AccountStreams:
                         return {d: tuple(frame[d] for frame in frames) for d in dexes}
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    raise Unsafe(f"Нет свежих данных WebSocket · {reason}. Проверь подключение")
+                    raise StaleSnapshot(f"Нет свежих данных WebSocket · {reason}. Проверь подключение")
                 self.changed.wait(remaining)
 
 
@@ -207,7 +208,9 @@ class Gateway:
         self.config = config
         self.url = MAINNET_API_URL if config.network == "mainnet" else TESTNET_API_URL
         self.local = threading.local()
-        self.pool = ThreadPoolExecutor(max_workers=8)
+        self.pool = ThreadPoolExecutor(max_workers=max(8, len(config.sources) + 3))
+        self.usage = deque()
+        self.usage_lock = threading.Lock()
         self.exchange = None
         self.mirror_ids = set()
         self.outside_positions = {}
@@ -222,7 +225,22 @@ class Gateway:
         if self.thread:
             self.thread.join(timeout=1.5)
 
+    def recent_weight(self, cost=0):
+        # Estimate this process's consumption. Other clients on the IP are invisible.
+        with self.usage_lock:
+            now = time.monotonic()
+            while self.usage and self.usage[0][0] <= now - 60:
+                self.usage.popleft()
+            if cost:
+                self.usage.append((now, cost))
+            return sum(w for _, w in self.usage)
+
+    def fast_available(self):
+        return self.recent_weight() < 1000
+
     def info(self, query_type, **kwargs):
+        cheap = {"l2Book", "allMids", "clearinghouseState", "orderStatus"}
+        self.recent_weight(2 if query_type in cheap else 60 if query_type == "userRole" else 20)
         if not hasattr(self.local, "api"):
             self.local.api = API(self.url, timeout=4)
         return self.local.api.post("/info", {"type": query_type, **kwargs})
@@ -304,12 +322,11 @@ class Gateway:
     def state(self, user, dex):
         return parse_state(self.info("clearinghouseState", user=user, dex=dex), dex)
 
-    def pairs(self, dexes):
-        # Fills usually wake only one DEX. Get a new read immediately instead
-        # of waiting for the next full-account frame.
+    def pairs(self, dexes, *, timeout=12):
+        # Allow complete startup frames, but never hold up the event loop later.
         if self.streams and (len(dexes) > 4 or self.config.additional_sources):
             self.listen()  # check mode also needs both complete frames
-            return self.streams.pairs(dexes)
+            return self.streams.pairs(dexes, timeout=timeout)
         return self.rest_pairs(dexes)
 
     def rest_pairs(self, dexes):
@@ -347,6 +364,7 @@ class Gateway:
             raise Unsafe("Изменение плеча отключено")
         self.validate_leverage(coin, target)
         # The SDK keeps expiresAfter from the previous action, even an old IOC.
+        self.recent_weight(1)
         self.exchange.set_expires_after(now_ms() + 5000)
         result = self.exchange.update_leverage(target.value, coin, is_cross=target.mode == "cross")
         if isinstance(result, dict) and result.get("status") == "err":
@@ -370,6 +388,12 @@ class Gateway:
                                             "Stop Market", "Stop Limit")
                 and type(row.get("timestamp")) is int and 0 < row["timestamp"] <= stamp
                 and 0 < number(row.get("sz")) <= abs(base))
+
+    def trade_check(self, coin, read_setting):
+        # Overlap the independent flat-account setting read with position and order checks.
+        setting = self.pool.submit(self.read_leverage, self.config.hedge, coin) if read_setting else None
+        frames = self.recheck(coin)
+        return frames, setting.result() if setting else None
 
     def recheck(self, coin):
         # Re-read both positions and check open orders before any signed action.
@@ -405,6 +429,7 @@ class Gateway:
         if px <= 0:
             raise Unsafe("Недопустимая цена исполнения триггера")
         trigger = {"triggerPx": as_sdk_float(spec.price), "isMarket": True, "tpsl": spec.kind}
+        self.recent_weight(1)
         self.exchange.set_expires_after(now_ms() + 5000)
         return self.exchange.order(coin, spec.buy, as_sdk_float(spec.size), as_sdk_float(px),
                                    {"trigger": trigger}, reduce_only=True, cloid=Cloid.from_str(cloid))
@@ -412,12 +437,14 @@ class Gateway:
     def cancel_trigger(self, coin, oid):
         if self.exchange is None or (coin, oid) not in self.mirror_ids:
             raise Unsafe("Нет подтверждённого ID зеркального ордера")
+        self.recent_weight(1)
         self.exchange.set_expires_after(now_ms() + 5000)
         return self.exchange.cancel(coin, oid)
 
     def send(self, order: Order, cloid, expires):
         if not self.exchange:
             raise Unsafe("Отправка ордеров отключена")
+        self.recent_weight(1)
         self.exchange.set_expires_after(expires)
         return self.exchange.order(
             order.coin, order.change > 0, as_sdk_float(abs(order.change)),

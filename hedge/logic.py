@@ -117,7 +117,7 @@ def limit_price(raw: Decimal, decimals: int, buy: bool) -> Decimal:
 
 
 def plan(coin: str, decimals: int, source: Position, hedge: Position, book: Book,
-         overlay: Decimal) -> Order | None:
+         overlay: Decimal, *, buffer_bps: int = 0) -> Order | None:
     change = adjustment(source.size, hedge.size, overlay)
     if not change:
         return None
@@ -131,7 +131,9 @@ def plan(coin: str, decimals: int, source: Position, hedge: Position, book: Book
         raise Unsafe("Нет цены маркировки")
     # Hyperliquid requires a price for IOC. Use executable depth, without a
     # percentage band around the midpoint, mark or entry price.
-    price = limit_price(book.price_for(change), decimals, change > 0)
+    level = book.price_for(change)
+    extra = level * buffer_bps / 10000
+    price = limit_price(level + extra if change > 0 else level - extra, decimals, change > 0)
     if price <= ZERO:
         raise Unsafe("Неверная цена заявки")
     if not reduce and abs(change) * price < MIN_USD:

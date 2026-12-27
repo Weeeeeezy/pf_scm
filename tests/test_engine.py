@@ -370,7 +370,7 @@ class SessionTests(unittest.TestCase):
         self.tick(0, -1)
         self.tick(0, 0)
         self.assertEqual(self.changes(), [-1, 1])
-        self.assertEqual([o.price for o in self.api.sent], [85, 115])
+        self.assertEqual([o.price for o in self.api.sent], [D("84.957"), D("115.06")])
         self.assertTrue(self.api.sent[-1].reduce_only)
 
     def test_watch_can_close_after_mark_moves(self):

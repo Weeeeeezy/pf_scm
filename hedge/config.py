@@ -1,6 +1,6 @@
 import re
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from pathlib import Path
 
@@ -11,7 +11,7 @@ SETTINGS = ROOT / "settings.toml"
 ENV_FILE = ROOT / ".env"
 TEMPLATE = ROOT / ".env.example"
 # MAX_TOTAL_USD remains readable in legacy .env files but is ignored.
-FIELDS = {"MODE", "HEDGE_MARGIN_MODE", "NETWORK", "SOURCE_ADDRESS", "HEDGE_ADDRESS", "COINS", "MAX_TOTAL_USD", "HL_API_PRIVATE_KEY"}
+FIELDS = {"IOC_BUFFER_BPS", "MODE", "HEDGE_MARGIN_MODE", "NETWORK", "SOURCE_ADDRESS", "HEDGE_ADDRESS", "COINS", "MAX_TOTAL_USD", "HL_API_PRIVATE_KEY"}
 MODES = ("demo", "check", "watch", "live")
 
 
@@ -30,6 +30,7 @@ class Config:
 
     additional_sources: tuple[str, ...] = ()
     margin_mode: str = "cross"
+    ioc_buffer_bps: int = 5
 
     @property
     def sources(self):
@@ -101,11 +102,12 @@ def env_config(values):
             "coins": values.get("COINS", "").replace(",", " ").split(),
         })
         mode = values.get("HEDGE_MARGIN_MODE", "cross").lower()
-        if mode == "cross":
-            return cfg
-        if mode == "mirror" and not cfg.additional_sources:
-            return Config(cfg.source, cfg.hedge, cfg.network, cfg.coins, margin_mode=mode)
-        raise Unsafe("HEDGE_MARGIN_MODE должен быть cross. mirror доступен только для одного A")
+        if mode != "cross" and (mode != "mirror" or cfg.additional_sources):
+            raise Unsafe("HEDGE_MARGIN_MODE должен быть cross. mirror доступен только для одного A")
+        buffer = values.get("IOC_BUFFER_BPS", "5")
+        if not re.fullmatch(r"[0-9]{1,2}", buffer) or int(buffer) > 20:
+            raise Unsafe("IOC_BUFFER_BPS должен быть целым числом от 0 до 20")
+        return replace(cfg, margin_mode=mode, ioc_buffer_bps=int(buffer))
     except KeyError as error:
         raise Unsafe(f"В .env отсутствует поле {error.args[0]}") from None
 

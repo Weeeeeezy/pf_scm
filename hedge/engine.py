@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from queue import Empty
 
-from .hyper import StaleSnapshot, dex_of, fresh, now_ms
+from .hyper import Gateway, StaleSnapshot, dex_of, fresh, now_ms
 from .leverage import MarginSync
 from .sources import Sources
 from .mirror import Mirror
@@ -78,6 +78,10 @@ class Engine:
         self.next_try = {}
         self.failures = {}
         self.due = {}
+        self.fast = {}
+        self.waiting = {}
+        self.stream_wait = None
+        self.stale = set()
         self.after = {}
         self.since = {}
         self.values = {}
@@ -130,6 +134,11 @@ class Engine:
         self.ready = True
         log.info("Начальная сверка завершена. Отслеживаются только новые входы.")
 
+    def expedite(self, dex, delay=0):
+        # Coalesce a burst of fills on one venue into a single account read.
+        when = time.monotonic() + delay
+        self.fast[dex] = min(when, self.fast.get(dex, when))
+
     def notification(self, event):
         user, fills, snapshot = event
         if user not in (*self.cfg.sources, self.cfg.hedge):
@@ -145,6 +154,7 @@ class Engine:
             self.after[dex][side] = max(stamp, self.after[dex][side])
             if stamp > self.last[dex][side] or not snapshot:
                 self.due[dex] = 0
+                self.expedite(dex)
             # A complete close and same-side re-entry can happen between polls.
             # Only a confirmed post-start opening fill can release this exclusion.
             track = self.tracks.get(coin)
@@ -179,7 +189,13 @@ class Engine:
         coin = order.coin
         count = self.failures.get(coin, 0) + 1
         self.failures[coin] = count
-        self.next_try[coin] = (order.change, time.monotonic() + min(2 ** min(count, 5), 30))
+        # Only an explicit no-match rejection is eligible for rapid resubmission.
+        no_match = message.startswith("Order could not immediately match against any resting orders")
+        delay = min(2 ** min(count, 5), 30)
+        if no_match and count <= 2:
+            delay = (0.15, 0.35)[count - 1]
+            self.expedite(dex_of(coin), delay)
+        self.next_try[coin] = (order.change, time.monotonic() + delay)
         self.report(coin, f"ХЕДЖ НЕПОЛНЫЙ · отказ биржи · {message}", True)
 
     def confirm(self, coin, hedge, stamp):
@@ -233,8 +249,22 @@ class Engine:
         if rejected is not None:
             self.pending.pop(coin)
             self.reject(order, rejected)
+        elif pending.filled:
+            self.expedite(dex_of(coin), 0.12)
 
-    def prepare_action(self, coin, source, hedge, order=None, book=None, *, paper_position=None):
+    def priced_order(self, coin, source, hedge, position):
+        # Quote last. A fill arriving during the book request invalidates older states.
+        book = self.api.quote(coin)
+        self.drain()
+        self.validate(dex_of(coin), source, hedge)
+        now = now_ms()
+        fresh(book.time, now)
+        if now - book.time > 1500:
+            raise StaleSnapshot(f"Стакан {coin} старше 1,5 с")
+        return plan(coin, self.api.markets[coin], source.get(coin), position, book,
+                    self.tracks[coin].overlay, buffer_bps=self.cfg.ioc_buffer_bps)
+
+    def prepare_action(self, coin, source, hedge, *, trade=False, paper_position=None):
         """Recheck positions and settings before trading or updating margin alone."""
         s, h = source.get(coin), hedge.get(coin)
         if not self.live and paper_position is not None:
@@ -244,18 +274,20 @@ class Engine:
         outside = track.outside
         # Margin settings apply to the whole contract, including the initial lot.
         cross = self.cfg.margin_mode == "cross"
-        if cross and order is None:
+        if cross and not trade:
             return None
         # Cross is an entry rule only. Never update settings on an open B lot.
-        sync = (not h.size if cross else not outside) and (order is None or not order.reduce_only)
-        if self.unresolved and ((order and not order.reduce_only) or (sync and s.leverage != h.leverage)):
+        reducing = trade and adjustment(s.size, h.size, track.overlay) * h.size < 0
+        sync = (not h.size if cross else not outside) and not reducing
+        if self.unresolved and ((trade and not reducing) or (sync and s.leverage != h.leverage)):
             raise Unsafe("Неясен результат ордера по " + ", ".join(sorted(self.unresolved))
                          + ". До ручной сверки увеличение и смена плеча отключены")
-        if outside and order is None:
+        if outside and not trade:
             return None
         if sync and not cross:
             self.margins.check_target(coin, s.leverage)
         if not self.live:
+            order = self.priced_order(coin, source, hedge, h) if trade else None
             if sync:
                 target = s.leverage
                 if cross:
@@ -263,7 +295,7 @@ class Engine:
                     target = self.margins.cross_target(coin, setting)
                 self.margins.align(coin, target, None)
             return order
-        if order is None and s.leverage == h.leverage:
+        if not trade and s.leverage == h.leverage:
             self.margins.align(coin, s.leverage, h.leverage)
             return None
 
@@ -271,9 +303,12 @@ class Engine:
         # display cache. Then verify both sizes, source settings and open orders.
         actual = None
         try:
-            if sync and not h.size:
-                actual = self.api.read_leverage(self.cfg.hedge, coin)
-            frames = self.api.recheck(coin)
+            if hasattr(self.api, "trade_check"):
+                frames, actual = self.api.trade_check(coin, sync and not h.size)
+            else:
+                if sync and not h.size:
+                    actual = self.api.read_leverage(self.cfg.hedge, coin)
+                frames = self.api.recheck(coin)
         except Unsafe:
             raise
         except Exception as exc:
@@ -293,9 +328,7 @@ class Engine:
                 or (sync and not cross and a.leverage != s.leverage)):
             self.due[dex] = 0
             raise Unsafe("Позиция или плечо изменились перед отправкой. Пересчитываю")
-        if order is not None:
-            fresh(book.time, now_ms())
-            order = plan(coin, self.api.markets[coin], a, b, book, track.overlay)
+        order = self.priced_order(coin, new_s, new_h, b) if trade else None
         if sync:
             if b.size:
                 actual = b.leverage
@@ -378,6 +411,7 @@ class Engine:
                 previous, until = self.next_try[coin]
                 change = adjustment(s.size, h.size, track.overlay)
                 if previous == change and time.monotonic() < until:
+                    self.due[dex] = min(self.due[dex], until)
                     continue
                 if previous != change:
                     self.failures.pop(coin, None)
@@ -390,12 +424,12 @@ class Engine:
                 self.report(coin, status + " · жду подтверждения предыдущей заявки", True)
                 continue
             try:
-                book = self.api.quote(coin)
                 self.drain()
                 self.validate(dex, source, hedge)
-                fresh(book.time, now_ms())
-                order = plan(coin, self.api.markets[coin], s, h, book, track.overlay)
-                order = self.prepare_action(coin, source, hedge, order, book, paper_position=h)
+                order = self.prepare_action(coin, source, hedge, trade=True, paper_position=h)
+            except StaleSnapshot as error:
+                self.wait_for_data(dex, error)
+                continue
             except Unsafe as error:
                 self.report(coin, f"{status} · ХЕДЖ НЕПОЛНЫЙ · {error}", True)
                 continue
@@ -406,10 +440,35 @@ class Engine:
         # Print the result of this cycle alongside the two actual accounts.
         self.display_settings(dex, source, hedge, just_managed)
 
-    def poll(self, due):
-        pairs = self.api.pairs(due)
+    def wait_for_data(self, dex, error):
+        if dex not in self.waiting:
+            self.waiting[dex] = time.monotonic()
+            log.warning("Жду свежие данные · %s · %s", dex or "core", error)
+            self.expedite(dex, 0.15)
+        self.due[dex] = 0
+        self.stale.add(dex)
+
+    def poll(self, due, *, urgent=False):
+        if urgent:
+            pairs = self.api.rest_pairs(due)
+        elif isinstance(self.api, Gateway) and self.api.streams:
+            try:
+                pairs = self.api.pairs(due, timeout=0)
+            except StaleSnapshot as exc:
+                if self.stream_wait is None:
+                    self.stream_wait = time.monotonic()
+                    log.warning("Жду WebSocket · %s", exc)
+                for dex in due:
+                    self.due[dex] = 0
+                self.drain()
+                return
+            if self.stream_wait is not None:
+                log.info("WebSocket восстановлен · ожидание %.2f с", time.monotonic() - self.stream_wait)
+                self.stream_wait = None
+        else:
+            pairs = self.api.pairs(due)
         self.drain()
-        delayed = []
+        self.stale.clear()
         checked = {}
         for dex, frames in pairs.items():
             try:
@@ -421,16 +480,29 @@ class Engine:
                 else:
                     source, hedge = frames
                 self.update(dex, source, hedge)
-                checked[dex] = source, hedge
+                if dex not in self.stale:
+                    checked[dex] = source, hedge
+                    began = self.waiting.pop(dex, None)
+                    if began is not None:
+                        log.info("%s · свежие данные получены · ожидание %.2f с",
+                                 dex or "core", time.monotonic() - began)
             except StaleSnapshot as exc:
-                # A fill can precede its next account frame. Retry only this DEX.
-                self.due[dex] = 0
-                delayed.append((dex or "core", str(exc)))
+                self.wait_for_data(dex, exc)
         if not self.group:
             self.mirror.poll(self, checked)
-        if delayed:
-            log.warning("Жду свежие данные · площадок %d · %s · %s",
-                        len(delayed), *delayed[0])
+
+    def fast_due(self, now, last_poll):
+        if not self.fast:
+            return []
+        if hasattr(self.api, "fast_available") and not self.api.fast_available():
+            # Keep ordinary polling and all safety checks, drop only extra reads.
+            self.fast.clear()
+            return []
+        dex = min(self.fast, key=lambda d: max(self.fast[d], last_poll.get(d, -1) + 0.1))
+        if now < max(self.fast[dex], last_poll.get(dex, -1) + 0.1):
+            return []
+        del self.fast[dex]
+        return [dex]
 
     def run(self):
         self.api.listen()
@@ -441,12 +513,16 @@ class Engine:
             try:
                 self.drain()
                 now = time.monotonic()
-                due = [d for d in self.due if self.due[d] <= now and now - last_poll.get(d, -1) >= 0.5]
-                if not self.group:
-                    self.mirror.include_due(self, due, now, last_poll)
+                due = self.fast_due(now, last_poll)
+                urgent = bool(due)
+                if not urgent:
+                    due = [d for d in self.due if d not in self.fast and self.due[d] <= now
+                           and now - last_poll.get(d, -1) >= 0.5]
+                    if not self.group:
+                        self.mirror.include_due(self, due, now, last_poll)
                 if not due:
                     try:
-                        self.notification(self.api.events.get(timeout=0.2))
+                        self.notification(self.api.events.get(timeout=0.02 if self.fast else 0.2))
                     except Empty:
                         pass
                     continue
@@ -455,8 +531,8 @@ class Engine:
                                  for c, t in self.tracks.items())
                     self.due[dex] = now + (2 if active or not dex else 8)
                     last_poll[dex] = now
-                self.poll(due)
-                if now - last_ok >= 60:
+                self.poll(due, urgent=urgent)
+                if now - last_ok >= 60 and self.stream_wait is None:
                     log.info("Сверка работает · на паузе %s · ожидают подтверждения %s",
                              sum(bool(t.paused) for t in self.tracks.values()), len(self.pending))
                     last_ok = now
