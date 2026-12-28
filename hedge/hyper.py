@@ -216,6 +216,8 @@ class Gateway:
         self.url = MAINNET_API_URL if config.network == "mainnet" else TESTNET_API_URL
         self.local = threading.local()
         self.pool = ThreadPoolExecutor(max_workers=max(8, len(config.sources) + 3))
+        # Lazy workers, separate from quotes, order checks and fresh account reads.
+        self.history_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="fills")
         self.usage = deque()
         self.usage_lock = threading.Lock()
         self.exchange = None
@@ -227,6 +229,7 @@ class Gateway:
         self.market_thread = None
         self.epoch = 0
         self.connected = False
+        self.connected_at = 0
         self.cache_lock = threading.Lock()
         self.cache = {}
         self.hot = ()
@@ -234,6 +237,7 @@ class Gateway:
 
     def close(self):
         self.stop.set()
+        self.history_pool.shutdown(wait=False, cancel_futures=True)
         self.pool.shutdown(wait=True, cancel_futures=True)
         if self.thread:
             self.thread.join(timeout=1.5)
@@ -252,6 +256,18 @@ class Gateway:
 
     def fast_available(self):
         return self.recent_weight() < 1000
+
+    def history_page(self, user, start, end):
+        if user not in self.config.sources:
+            raise Unsafe("История доступна только для настроенных источников A")
+        if self.stop.is_set() or self.recent_weight() >= 850:
+            raise Unsafe("Оставляю запас запросов для торговли")
+        rows = self.info("userFillsByTime", user=user, startTime=start, endTime=end,
+                         aggregateByTime=False)
+        if not isinstance(rows, list):
+            raise Unsafe("В ответе нет списка исполнений")
+        self.recent_weight((len(rows) + 19) // 20)
+        return rows
 
     def info(self, query_type, **kwargs):
         cheap = {"l2Book", "allMids", "clearinghouseState", "orderStatus"}
@@ -618,6 +634,7 @@ class Gateway:
                             if topic.get("type") == "userFills":
                                 subscribed.add(topic["user"].lower())
                                 if not self.connected and subscribed.issuperset(users):
+                                    self.connected_at = now_ms()
                                     if self.epoch:
                                         self.epoch += 1
                                         self.events.put((None, [], True))

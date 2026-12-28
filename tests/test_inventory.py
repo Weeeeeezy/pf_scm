@@ -1,5 +1,6 @@
 """Deterministic execution model. All accounts, books and fills are local."""
 import logging
+from concurrent.futures import Future
 from decimal import Decimal as D
 from queue import Queue
 from random import Random
@@ -11,13 +12,30 @@ from hedge.engine import Engine
 from hedge.logic import Book, Leverage, Position, Snapshot
 
 
+class InlinePool:
+    """Complete simulated history deterministically without a real worker."""
+
+    def submit(self, fn, *args):
+        future = Future()
+        try:
+            future.set_result(fn(*args))
+        except Exception as exc:
+            future.set_exception(exc)
+        return future
+
+
 class InventoryModel(unittest.TestCase):
     """Compare the real engine with a stack of individual old/new units per wallet."""
     markets = {"SOL": 2, "BTC": 5, "ETH": 4}
     dexes = [""]
     connected = True
+    connected_at = 0
     epoch = 0
     streams = None
+    history_pool = InlinePool()
+
+    def history_page(self, user, start, end):
+        return [r for r in self.receipts[user] if start <= r["time"] <= end]
 
     def now(self):
         return self.clock
@@ -88,6 +106,7 @@ class InventoryModel(unittest.TestCase):
         self.setting = Leverage("cross", 3)
         self.partials = self.ws_reads = 0
         self.clock = 1700000000000
+        self.receipts = {user: [] for user in self.config.sources}
         self.original = dict(SOL=-4, BTC=3, ETH=0)
         self.balance = self.original.copy()
         self.wallets = {user: {c: [(rng.choice([-1, 1]), False)] * rng.randrange(7)
@@ -115,6 +134,7 @@ class InventoryModel(unittest.TestCase):
                                      startPosition=str(before), side="B" if sign > 0 else "A",
                                      sz=str(size))], False)
                 batch.append(event)
+                self.receipts[user].extend(event[1])
                 if tid % 7 == 0:
                     batch.append(event)
             for event in batch:

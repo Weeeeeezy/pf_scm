@@ -8,6 +8,20 @@ from .logic import ZERO, Position, Snapshot, Unsafe, fmt, number
 log = logging.getLogger(__name__)
 
 
+def fill_signature(fill, decimals):
+    """Use the same receipt checks for the live stream and historical replay."""
+    start = number(fill.get("startPosition"))
+    qty = number(fill.get("sz"))
+    px = number(fill.get("px"))
+    side = fill.get("side")
+    tid = fill.get("tid")
+    step = 10 ** decimals
+    if (qty <= 0 or px <= 0 or type(tid) is not int or tid < 0 or side not in ("B", "A")
+            or start * step % 1 or qty * step % 1):
+        raise Unsafe("Некорректное исполнение")
+    return start, side, qty, px
+
+
 class Sources:
     def __init__(self, users, markets):
         self.users = users
@@ -38,6 +52,11 @@ class Sources:
         self.invalid.add(dex)
         self.pending = {item for item in self.pending if item[0] != dex}
 
+    def remember(self, identity, signature):
+        self.seen[identity] = signature
+        if len(self.seen) > 8192:
+            self.seen.popitem(last=False)
+
     def fill(self, dex, user, coin, stamp, fill, snapshot=False):
         """Apply a continuous fill once. Replayed history may only shrink the old lot."""
         if stamp <= self.started[dex, user]:
@@ -46,28 +65,19 @@ class Sources:
         tid = fill.get("tid")
         identity = user, coin, stamp, tid
         try:
-            start = number(fill.get("startPosition"))
-            qty = number(fill.get("sz"))
-            px = number(fill.get("px"))
-            side = fill.get("side")
-            step = 10 ** self.markets[coin]
-            if (qty <= 0 or px <= 0 or type(tid) is not int or tid < 0 or side not in ("B", "A")
-                    or start * step % 1 or qty * step % 1):
-                raise Unsafe("Некорректное исполнение")
+            signature = fill_signature(fill, self.markets[coin])
         except (Unsafe, ArithmeticError):
             # A malformed message must never release the old lot or poison deduplication.
             self.invalidate(dex)
             return True
 
-        signature = start, side, qty, px
+        start, side, qty, px = signature
         if identity in self.seen:
             if self.seen[identity] == signature:
                 return False
             self.invalidate(dex)
             return True
-        self.seen[identity] = signature
-        if len(self.seen) > 8192:
-            self.seen.popitem(last=False)
+        self.remember(identity, signature)
 
         # Even delayed history can prove that an initial lot was cut or closed.
         # Taking the minimum signed remainder is idempotent across replays.
@@ -118,7 +128,7 @@ class Sources:
         pos = Position(total, abs(total) * mark, setting if len(self.users) == 1 else None)
         return Snapshot(stamp, {coin: pos}), frames[-1]
 
-    def combine(self, dex, frames, *, initial=False, preview=False, after=0):
+    def validate_frames(self, dex, frames, after=0):
         if len(frames) != len(self.users) + 1:
             raise StaleSnapshot("Нужны снимки всех A и B")
         *states, hedge = frames
@@ -138,6 +148,9 @@ class Sources:
                 if state.time == stamp and state.get(coin).size != position.size:
                     raise StaleSnapshot(f"{coin} · снимок и исполнение в одной мс расходятся")
 
+    def combine(self, dex, frames, *, initial=False, preview=False, after=0):
+        self.validate_frames(dex, frames, after)
+        *states, hedge = frames
         if not preview:
             self.frames[dex] = frames
             self.invalid.discard(dex)

@@ -9,6 +9,7 @@ from queue import Empty
 
 from .hyper import Gateway, StaleSnapshot, dex_of, fresh, now_ms
 from .leverage import MarginSync
+from .recovery import Recovery
 from .sources import Sources
 from .mirror import Mirror
 from .logic import ZERO, Order, Position, Track, Unsafe, adjustment, fmt, number, plan
@@ -72,6 +73,7 @@ class Engine:
         self.cfg = gateway.config
         self.group = None
         self.resync = set()
+        self.recovery = Recovery(gateway)
         self.stream_epoch = {}
         self.live = live
         self.tracks = {}
@@ -165,11 +167,12 @@ class Engine:
                 or any(not isinstance(f, dict) or not isinstance(f.get("coin"), str)
                        or not f["coin"] for f in fills)):
             # A broken batch is indistinguishable from a transport gap.
+            self.recovery.begin(self.ledger)
             for dex in self.last:
                 self.revisions[dex] += 1
                 self.ledger.invalidate(dex)
                 self.resync.add(dex)
-                if any(dex_of(c) == dex for c in self.tracks):
+                if any(dex_of(c) == dex for c in self.tracks.keys() | self.recovery.blocked):
                     self.expedite(dex)
             return
         side = int(user == self.cfg.hedge)
@@ -412,6 +415,9 @@ class Engine:
                 track.old_source = self.ledger.excluded.get((self.cfg.source, coin), ZERO)
             if coin in self.pending:
                 continue
+            if coin in self.recovery.blocked:
+                self.report(coin, "Жду историю A после обрыва WS · расчёт хеджа отложен", True)
+                continue
             if not self.live:
                 if h.size:
                     self.margins.virtual.setdefault(coin, h.leverage)
@@ -561,6 +567,10 @@ class Engine:
                         if not hasattr(self.api, "fast_available") or self.api.fast_available():
                             self.expedite(dex)
                             continue
+                if self.recovery.windows:
+                    self.ledger.validate_frames(dex, frames, self.after[dex][0])
+                    fresh(frames[-1].time, now_ms(), max(self.after[dex][1], self.last[dex][1]))
+                    self.recovery.reconcile(self.ledger, dex, frames, epoch, urgent)
                 if self.group:
                     if not frames:
                         raise StaleSnapshot("Нет снимков счетов")
@@ -588,7 +598,8 @@ class Engine:
         pending = sorted(self.ledger.pending)
         self.ledger.pending.clear()
         for dex, coin in pending:
-            if (dex in self.resync or dex in self.ledger.invalid or self.pending or self.unresolved
+            if (dex in self.resync or dex in self.ledger.invalid or coin in self.recovery.blocked
+                    or self.pending or self.unresolved
                     or self.cfg.margin_mode != "cross" or coin in self.next_try
                     or coin in self.margins._requests or not hasattr(self.api, "ws_inputs")
                     or any(k[0] == coin for k in self.mirror.orders)):
@@ -661,6 +672,9 @@ class Engine:
             try:
                 self.drain()
                 self.dispatch_fills()
+                if self.recovery.windows:
+                    for dex in self.recovery.ready():
+                        self.expedite(dex)
                 now = time.monotonic()
                 due = self.fast_due(now, last_poll)
                 urgent = bool(due)
@@ -682,8 +696,9 @@ class Engine:
                     last_poll[dex] = now
                 self.poll(due, urgent=urgent)
                 if now - last_ok >= 60 and self.stream_wait is None:
-                    log.info("Сверка работает · на паузе %s · ожидают подтверждения %s",
-                             sum(bool(t.paused) for t in self.tracks.values()), len(self.pending))
+                    log.info("Сверка работает · на паузе %s · ожидают подтверждения %s · ждут историю %s",
+                             sum(bool(t.paused) for t in self.tracks.values()), len(self.pending),
+                             len(self.recovery.blocked))
                     last_ok = now
             except Exception as error:
                 detail = str(error) if isinstance(error, Unsafe) else type(error).__name__

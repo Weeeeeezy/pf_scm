@@ -8,7 +8,7 @@ from hedge.logic import Snapshot
 from test_multi import A, SECOND, B, config, sol
 
 
-class DirectHedgeTests(unittest.TestCase):
+class DirectHarness(unittest.TestCase):
     def setUp(self):
         self.start()
 
@@ -59,6 +59,8 @@ class DirectHedgeTests(unittest.TestCase):
     def changes(self):
         return [c.args[0].change for c in self.api.send.call_args_list]
 
+
+class DirectHedgeTests(DirectHarness):
     def test_add_close_new_then_old_volume(self):
         event = self.fill("0.82", "1.65")
         self.api.info.assert_not_called()
@@ -179,9 +181,15 @@ class DirectHedgeTests(unittest.TestCase):
     def test_reconnect_requires_rest_before_fast_dispatch(self):
         self.api.epoch += 1
         self.bot.notification((None, [], True))
-        self.fill("0.82", "-0.32")
+        event = self.fill("0.82", "-0.32")
+        self.api.info = Mock(return_value=[event])
         self.assertFalse(self.changes())
         self.reconcile("0.50", 0, "-1.62")
+        if self.bot.recovery.windows:
+            self.bot.recovery.windows["", A].task.result(timeout=2)
+            self.reconcile("0.50", 0, "-1.62")
+        self.assertFalse(self.bot.recovery.blocked)
+        self.assertFalse(self.changes())
         self.fill("0.50", "0.25")
         self.assertEqual(self.changes(), [D("-0.25")])
 
