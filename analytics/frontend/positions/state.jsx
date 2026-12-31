@@ -21,22 +21,24 @@ function matchLabel(cycle) {
   return cycle.shared ? 'Общий хедж' : labels.MATCHED;
 }
 
-export function PositionState({ cycle }) {
+export function PositionState({ cycle, detailed = false }) {
   if (cycle.status === 'UNASSIGNED') return <span className="subtle">{labels.UNASSIGNED}</span>;
-  const orphan = cycle.sourceEnd && !cycle.end;
-  const showLabel = isReconciled(cycle) || !orphan;
+  const orphan = cycle.sourceEnd != null && cycle.end == null;
+  const current = cycle.currentHedge;
+  const showLabel = (!current || detailed) && (isReconciled(cycle) || !orphan);
   const label = showLabel && matchLabel(cycle);
   const entry = lateEntries(cycle);
   const exit = +lateCloseQty(cycle) > 0;
   return <div className="state">
     {orphan ? <>
       <span className="caution">Источник закрыт</span>
-      <small>Хедж без пары</small>
-    </> : cycle.end == null ?
+      <small>Хедж учтён отдельно</small>
+    </> : cycle.sourceEnd == null ?
       <Chip size="small" className="live-chip" label={<><i />Открыта</>} /> :
       <Chip size="small" className="done-chip" label={<><Check size={13} />Закрыта</>} />}
+    {current && <small className={current.tone}>{current.label}</small>}
     {(label || entry || exit) && <span>
-      {label && <small className={'match ' + cycle.status}>{label}</small>}
+      {label && <small className={'match ' + cycle.status}>{current && 'История · '}{label}</small>}
       {entry && <small className="match share">Поздний вход · {number(entry.lag / 1000, 3)} с</small>}
       {exit && <small className="match share">Поздний выход</small>}
     </span>}

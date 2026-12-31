@@ -104,6 +104,11 @@ until = 2026-12-29T16:53:24.584Z
                          [(21, "A", "A2"), (20, "A", "A3"), (19, "A2", "A3"), (13, "A", "A1")])
         self.assertEqual((calls["margin"], calls["positions"]), (250, 3))
         groups = {g["leader"]: g for g in calls["groups"]}
+        signals = {s["leader"]: s for s in calls["bySignal"]}
+        self.assertEqual((signals["A2"]["end"], signals["A2"]["margin"]), (cutoff, 50))
+        self.assertEqual(signals["A"]["margin"], 200)
+        self.assertEqual({w["name"]: w["margin"] for w in signals["A"]["wallets"]},
+                         {"A1": 50, "A2": 50, "A3": 100})
         self.assertNotIn("until", groups["A"])
         self.assertEqual(groups["A2"]["until"], cutoff)
         self.assertEqual((groups["A"]["margin"], groups["A2"]["margin"]), (200, 50))
@@ -112,8 +117,12 @@ until = 2026-12-29T16:53:24.584Z
         self.assertEqual(report["callPositions"]["fees"], D(".10"))
         self.assertEqual(sum(g["callPositions"]["fees"] for g in groups.values()), D(".10"))
         self.assertEqual(self.report(cfg, source="A3", until=cutoff)["calls"]["margin"], 50)
+        # Include the archived caller's zero when no follower entered during this narrow range.
+        early = self.report(cfg, since=BASE+13, until=BASE+19)["calls"]
+        self.assertCountEqual([(s["leader"], s["margin"]) for s in early["bySignal"]], [("A", 50), ("A2", 0)])
         recent = self.report(cfg, since=cutoff)["calls"]
         self.assertEqual([g["leader"] for g in recent["groups"]], ["A"])
+        self.assertEqual([(s["leader"], s["margin"]) for s in recent["bySignal"]], [("A", 150)])
         self.assertEqual(recent["margin"], 150)
         self.assertEqual({w["name"]: w["margin"] for w in recent["groups"][0]["wallets"]},
                          {"A1": 0, "A2": 50, "A3": 100, "idle": 0})
@@ -165,11 +174,11 @@ until = 2026-12-29T16:53:24.584Z
         self.assertFalse(any(added.values()))
         self.assertEqual(self.report(), report)
 
-    def test_only_the_assigned_direction_and_window_qualify(self):
+    def test_both_directions_belong_only_to_the_assigned_leader_and_window(self):
         fill = self.api.fill
         fill("A", 10, 1)
         fill("A2", 10, -1)
-        fill("A1", 11, -1)  # Matches the other leader only.
+        fill("A1", 11, -1)  # Belongs to A even though it follows A2's direction.
         fill("A3", 12, 1)
         fill("A1", 13, 3)   # Only the new long of 2 counts.
         fill("A3", 14, -4)  # Only the new short of 3 counts.
@@ -178,11 +187,16 @@ until = 2026-12-29T16:53:24.584Z
         fill("A3", 21, -1)
         sync.sync(self.path, self.cfg, self.api)
         calls = self.report()["calls"]
-        self.assertCountEqual([(r["leader"], r["qty"]) for r in calls["rows"]],
-                              [("A", 2), ("A2", -3), ("A2", -1)])
-        self.assertEqual(calls["margin"], 300)
+        self.assertCountEqual([(r["leader"], r["qty"], r["opposite"]) for r in calls["rows"]],
+                              [("A", -1, True), ("A", 2, False), ("A2", 1, True),
+                               ("A2", -3, False), ("A2", -1, False)])
+        self.assertEqual(calls["margin"], 400)
+        self.assertEqual((calls["same"]["margin"], calls["opposite"]["margin"]), (300, 100))
+        self.assertCountEqual([(s["leader"], s["side"], s["same"]["margin"], s["opposite"]["margin"])
+                               for s in calls["bySignal"]], [("A", "long", 100, 50), ("A2", "short", 200, 50)])
         filtered = self.report(source="A1")["calls"]
-        self.assertEqual((filtered["fills"], filtered["margin"]), (1, 100))
+        self.assertEqual((filtered["fills"], filtered["margin"]), (2, 150))
+        self.assertEqual([s["leader"] for s in filtered["bySignal"]], ["A"])
         self.assertEqual([w["name"] for g in filtered["groups"] for w in g["wallets"]], ["A1"])
         self.assertTrue(all(g["comparison"] is None for g in filtered["groups"]))
         self.assertEqual(self.report(source="A")["calls"]["fills"], 0)
@@ -212,7 +226,9 @@ until = 2026-12-29T16:53:24.584Z
         swapped = replace(self.cfg, call_groups=(
             CallGroup("A", ("A3", "idle"), ("outside",)), CallGroup("A2", ("A1",))))
         reassigned = self.report(swapped)
-        self.assertEqual(reassigned["calls"]["fills"], 0)
+        self.assertEqual(reassigned["calls"]["margin"], 150)
+        self.assertCountEqual([(r["leader"], r["source"], r["opposite"]) for r in reassigned["calls"]["rows"]],
+                              [("A", "A3", True), ("A2", "A1", True)])
         self.assertEqual(reassigned["all"], before["all"])
         renamed = replace(self.cfg, wallets=tuple(
             replace(w, name="new") if w.name == "A1" else w for w in self.cfg.wallets),

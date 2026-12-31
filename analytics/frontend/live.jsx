@@ -4,6 +4,7 @@ import { ChevronDown, ChevronUp, CircleCheck, CircleAlert, Radio } from 'lucide-
 import { Account, Amount, Quantity, Usd } from './parts.jsx';
 import { leverageLabel, liquidationLabel, stamp } from './format.js';
 import { Session } from './session.jsx';
+import { hedgeStatus } from './balances.js';
 
 const labels = {
   BALANCED: 'Объём совпадает', OFFSET: 'Баланс с взаимозачётом', EXTRA: 'Лишняя позиция хеджа',
@@ -37,7 +38,8 @@ function Contract({ row }) {
   return <div className={row.delta != null && +row.delta !== 0 ? 'delta-alert' : ''}>
     <button className="live-line" onClick={() => setExpanded(!expanded)} aria-expanded={expanded}>
       <span className="market"><b>{row.coin}</b>
-        <span className={ok ? 'gain' : 'caution'}><Icon size={15} />{labels[row.status]}</span>
+        <span className={ok ? 'gain' : 'caution'}><Icon size={15} />
+          {row.status === 'SHORTFALL' ? hedgeStatus(row, true).label : labels[row.status]}</span>
       </span>
       <span><small>Pump.fun · сумма</small><Quantity value={row.sourceSize} coin={row.coin} signed /></span>
       <span><small>Hyper · факт</small><Quantity value={row.hedgeSize} coin={row.coin} signed /></span>

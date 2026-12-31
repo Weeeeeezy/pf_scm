@@ -7,6 +7,7 @@ import { AccountsProvider, Empty } from './parts.jsx';
 import { Metrics, Costs, Results } from './summary.jsx';
 import { Positions } from './positions/index.jsx';
 import { Wallets } from './wallets.jsx';
+import { Calls } from './calls.jsx';
 import { Ledger } from './ledger.jsx';
 import { LivePositions } from './live.jsx';
 import { useBotStart } from './session.jsx';
@@ -70,8 +71,9 @@ function Report({ server, data, filters, reportUrl, saveBoundary }) {
     </Wallets>
     <LivePositions live={server.live} disconnected={server.disconnected}
       session={data.session} asof={data.asof} saveBoundary={saveBoundary} />
+    {data.calls?.bySignal && <Calls key={'calls/' + reportUrl} calls={data.calls} />}
     <Results totals={data.all} />
-    <Positions key={reportUrl} data={data} />
+    <Positions key={reportUrl} data={data} live={server.disconnected ? null : server.live} />
   </>;
 }
 

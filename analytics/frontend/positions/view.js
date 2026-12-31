@@ -1,3 +1,5 @@
+import { hedgeStatus } from '../balances.js';
+
 export function lastIncrease(cycle) {
   return cycle.legs.find(leg => leg.uid === cycle.lastIncrease);
 }
@@ -52,11 +54,22 @@ function visible(cycle, section, filter) {
   const mirrored = cycle.status === 'MATCHED';
   if (section !== 'overview' && mirrored !== (section === 'mirrors')) return false;
   if (filter === 'all') return true;
-  return cycle.status !== 'UNASSIGNED' && (cycle.end == null) === (filter === 'open');
+  return cycle.status !== 'UNASSIGNED' && (cycle.sourceEnd == null) === (filter === 'open');
+}
+
+function withCurrentHedge(cycle, contracts, fresh) {
+  if (cycle.status === 'UNASSIGNED' || cycle.sourceEnd != null) return cycle;
+  const market = contracts.get(cycle.coin);
+  const leg = market?.legs.find(l => l.wallet === cycle.source);
+  const signedSize = (cycle.side === 'long' ? 1 : -1) * cycle.openSize;
+  // New exchange events can reach the live view just before the journal.
+  const confirmed = fresh && leg && cycle.openSize != null && +leg.size === signedSize;
+  return { ...cycle, currentHedge: hedgeStatus(market, confirmed) };
 }
 
 // Keep the report's order and amounts. Filtering rows must not recompute shared hedge totals.
-export function positionView(data, section, filter, selected) {
+export function positionView(data, section, filter, selected, live) {
+  const contracts = new Map(live?.rows.map(row => [row.coin, row]));
   const groups = data.contracts
     .filter(market => market[section][filter])
     .map(market => ({ coin: market.coin, totals: market[section][filter], rows: [] }));
@@ -64,8 +77,9 @@ export function positionView(data, section, filter, selected) {
   let active;
   for (const cycle of data.cycles) {
     if (!visible(cycle, section, filter)) continue;
-    byCoin.get(cycle.coin)?.push(cycle);
-    if (cycle.id === selected) active = cycle;
+    const row = withCurrentHedge(cycle, contracts, live?.fresh);
+    byCoin.get(cycle.coin)?.push(row);
+    if (cycle.id === selected) active = row;
   }
   return { groups, active };
 }

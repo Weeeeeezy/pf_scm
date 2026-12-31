@@ -2,20 +2,18 @@ export function leaderLabel({ leader, until }) {
   return until == null ? leader : leader + ' (архив)';
 }
 
-// The server filters wallets by source and keeps accounts with no fills in each group.
-export function callView(calls, totals, leader) {
+// Keep the report's amounts intact. A ticker can have several calls by the same leader.
+export function callView(calls, leader) {
   const selected = calls.groups.find(group => group.leader === leader);
-  const groups = selected ? [selected] : calls.groups;
-  const rows = selected ? calls.rows.filter(row => row.leader === leader) : calls.rows;
-  const wallets = groups.flatMap(group => group.wallets.map(wallet => ({ ...wallet, leader: group.leader })));
-  return {
-    groups,
-    summary: selected || calls,
-    totals: selected ? selected.callPositions : totals,
-    rows,
-    wallets,
-    // A follower can occur under both the current caller and an archived caller.
-    accountCount: new Set(wallets.map(w => w.name)).size,
-    activeCount: new Set(rows.map(r => r.source)).size,
-  };
+  const signals = selected ? calls.bySignal.filter(item => item.leader === leader) : calls.bySignal;
+  const entries = new Map(signals.map(item => [item.signal, []]));
+  const followers = new Set();
+  for (const row of calls.rows) {
+    const rows = entries.get(row.signal);
+    if (rows) {
+      rows.push(row);
+      followers.add(row.source);
+    }
+  }
+  return { summary: selected || calls, leader: selected?.leader || '', signals, entries, activeCount: followers.size };
 }

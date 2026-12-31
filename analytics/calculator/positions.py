@@ -67,9 +67,11 @@ def contracts(cycles, book):
             selected = [c for c in rows if section == "overview"
                         or (c["status"] == "MATCHED") == (section == "mirrors")]
             item[section] = {}
+            # The table follows the source. Its allocated hedge can outlive
+            # the source position, in which case the pair's end is still null.
             for mode in ("all", "open", "closed"):
                 group = [c for c in selected if mode == "all" or
-                         (c["status"] != "UNASSIGNED" and (c["end"] is None) == (mode == "open"))]
+                         (c["status"] != "UNASSIGNED" and (c["sourceEnd"] is None) == (mode == "open"))]
                 if not group:
                     continue
                 sources = {c["source"] for c in group if c["status"] != "UNASSIGNED"}

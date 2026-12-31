@@ -1,5 +1,5 @@
 import { Paper, Tooltip } from '@mui/material';
-import { ArrowLeftRight, ChartNoAxesCombined, Link2, RadioTower, ReceiptText, Wallet } from 'lucide-react';
+import { ArrowDown, ArrowLeftRight, ChartNoAxesCombined, Link2, RadioTower, ReceiptText, Wallet } from 'lucide-react';
 import { Amount, PanelHead } from './parts.jsx';
 import { CallTotal } from './margin.jsx';
 import { leaderLabel } from './call-view.js';
@@ -15,13 +15,20 @@ export function Metric({ icon: Icon, title, value, children }) {
 
 function CallMarginCard({ calls }) {
   const leaders = calls.groups.map(leaderLabel).join(', ');
-  return <Tooltip describeChild title={'Входы и доборы тейлеров по коллам ' + leaders +
-    ' за выбранный период. Учитываем состав группы на момент входа. Исключены ' +
+  return <Tooltip describeChild title={'Входы и доборы тейлеров в обе стороны по коллам ' + leaders +
+    ' за выбранный период. Исключены выходы, собственные сделки коллера, ' +
     (calls.excluded.length ? calls.excluded.join(', ') + ', ' : '') + 'внешние счета и хедж.'}>
     <div className="margin-card call-margin">
       <Metric icon={RadioTower} title="Маржа входов по коллам" value={<CallTotal item={calls} />}>
-        {calls.missing ? 'Нет данных о плече' :
-          <>{leaders} · Входы и доборы · {calls.fills}</>}
+        {calls.missing ? 'Нет данных о плече' : <>Входы и доборы · {calls.fills}</>}
+        {calls.bySignal && <button className="call-jump" type="button" aria-controls="call-volumes"
+          onClick={() => {
+            const panel = document.getElementById('call-volumes');
+            panel?.focus({ preventScroll: true });
+            panel?.scrollIntoView();
+          }}>
+          По каждому коллу <ArrowDown size={13} />
+        </button>}
       </Metric>
     </div>
   </Tooltip>;

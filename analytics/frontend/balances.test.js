@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { walletView, usedPercent } from './balances.js';
+import { walletView, usedPercent, hedgeStatus } from './balances.js';
 
 const sources = ['source', 'empty'];
 const account = (name, balance, marginUsed) => ({
@@ -55,4 +55,46 @@ test('a stale hedge hides its size and margin but a fresh flat hedge shows zero'
   stale.accounts[0] = account('H', '1800', '0');
   stale.rows = [];
   assert.equal(walletView(stale, sources, 'H').notional, 0);
+});
+
+test('one shared hedge is checked once per ticker and legs stay on the correct accounts', () => {
+  const data = structuredClone(live);
+  data.fresh = true;
+  for (const a of data.accounts) a.positionsFresh = true;
+  data.rows = [
+    { coin: 'NEAR', status: 'SHORTFALL', delta: '-0.4', hedgeSize: '4.6', legs: [
+      { wallet: 'source', size: '-5', notionalUsd: '12' },
+      { wallet: 'H', hedge: true, size: '4.6', notionalUsd: '11.04' },
+    ] },
+    { coin: 'ZEC', status: 'OFFSET', delta: '0.00', hedgeSize: '-0.3', legs: [
+      { wallet: 'source', size: '0.97', notionalUsd: '1000' },
+      { wallet: 'second', size: '-0.67', notionalUsd: '690' },
+      { wallet: 'H', hedge: true, size: '-0.3', notionalUsd: '310' },
+    ] },
+  ];
+  data.accounts.push({ ...account('second', '700', null), marginFresh: false, positionsFresh: true });
+  const { rows, hyper } = walletView(data, [...sources, 'second'], 'H');
+  assert.deepEqual(rows[0].positions.map(p => [p.coin, p.size, p.usd]), [['NEAR', '-5', '12'], ['ZEC', '0.97', '1000']]);
+  assert.deepEqual(rows[1].positions, []);
+  assert.equal(rows[2].positions[0].hedge.tone, 'gain');
+  assert.equal(rows[2].positions[0].hedge, rows[0].positions[1].hedge);
+  assert.equal(hyper.positions[0].hedge, rows[0].positions[0].hedge);
+  assert.equal(hyper.positions[0].hedge.delta, '-0.4');
+  assert.equal(hyper.positions[0].hedge.tone, 'caution');
+  data.fresh = false;
+  data.accounts[0].positionsFresh = false;
+  const pending = walletView(data, sources, 'H');
+  assert.equal(pending.hyper.positions, null);
+  assert.equal(pending.rows[0].positions[1].hedge.tone, 'subtle');
+  assert.equal(walletView(null, sources, 'H').rows[0].positions, null);
+});
+
+test('full offset needs no Hyper leg, stale and imbalanced markets never show a confirmed hedge', () => {
+  assert.equal(hedgeStatus({ status: 'OFFSET', delta: '0', hedgeSize: '0' }, true).label, 'Взаимозачёт');
+  assert.equal(hedgeStatus({ status: 'BALANCED', delta: '0' }, true).tone, 'gain');
+  for (const status of ['EXTRA', 'SAME_SIDE', 'MISSING', 'EXCESS', 'SHORTFALL']) {
+    assert.equal(hedgeStatus({ status, delta: '0.01' }, true).tone, 'caution');
+  }
+  assert.equal(hedgeStatus({ status: 'STALE', delta: null }, true).tone, 'subtle');
+  assert.equal(hedgeStatus({ status: 'BALANCED', delta: '0' }, false).tone, 'subtle');
 });

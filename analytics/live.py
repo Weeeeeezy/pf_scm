@@ -43,7 +43,7 @@ def _account(wallet, snapshot, recent, balance, now):
     value = balance.value if balance and now - balance.seen <= MAX_BALANCE_AGE else None
     return dict(name=wallet.name, hedge=wallet.hedge, mode=balance.mode if balance else None,
                 balance=value, balanceTime=balance.received if balance else None, balanceFresh=value is not None,
-                marginUsed=margin, marginTime=stamp, marginFresh=margin is not None)
+                positionsFresh=recent, marginUsed=margin, marginTime=stamp, marginFresh=margin is not None)
 
 
 class Monitor:

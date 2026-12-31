@@ -76,7 +76,7 @@ export function Details({ cycle: c, hedge, close }) {
     slotProps={{ paper: { role: 'dialog', 'aria-label': 'Детали позиции' } }}>
     <div className="detail-title">
       <h2>{c.coin} <Direction cycle={c} /></h2>
-      <PositionState cycle={c} />
+      <PositionState cycle={c} detailed />
       <IconButton aria-label="Закрыть" onClick={close}><X size={20} /></IconButton>
     </div>
     <div className="detail-content">
@@ -89,10 +89,14 @@ export function Details({ cycle: c, hedge, close }) {
         <div><small>Открыто сейчас по цене оценки</small><OpenSize cycle={c} /></div>
         <div><small>Объём входа с доборами</small><Quantity value={c.size} coin={c.coin} /></div>
       </div>}
-      {c.sourceEnd && !c.end && <Alert severity="warning">
-        Источник закрыл позицию. В сопоставленных исполнениях остался хедж{' '}
+      {c.currentHedge?.delta != null && <Alert severity="warning">
+        Остаток по всем счетам вместе · <Quantity value={c.currentHedge.delta} coin={c.coin} signed />.
+        На Hyper одна общая позиция по тикеру.
+      </Alert>}
+      {c.sourceEnd != null && c.end == null && <Alert severity="info">
+        Позиция источника закрыта. В истории на неё приходится доля хеджа{' '}
         <Quantity value={c.positions[c.coin]} coin={c.coin} signed />.
-        Проверьте фактический остаток в сверке открытых позиций.
+        Фактический остаток по тикеру показан в сверке открытых позиций.
       </Alert>}
       <div className="address-pair">
         <Account name={c.source} role={c.source === hedge ? 'Хедж' : 'Pump.fun'} full />

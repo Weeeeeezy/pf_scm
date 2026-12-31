@@ -12,18 +12,18 @@ from analytics.tests.fixtures import BASE, CFG, SyncTestCase
 class CallComparisonTests(SyncTestCase):
     def setUp(self):
         super().setUp()
-        # A2 is external and has a long position of its own.
+        # A2 is external and enters opposite to the leader.
         self.cfg = replace(CFG, wallets=CFG.wallets[:3], observers=CFG.wallets[3:], call_leader="A")
         self.api.fill("A", 10, 1, 60, ".01")
         self.api.fill("A1", 12, 1, 60, ".02")
         self.api.fill("B", 15, -2, 60, ".03")
-        self.api.fill("A2", 16, ".4", 70, "1")
-        self.api.fill("A2", 16, ".6", 70, "2")
+        self.api.fill("A2", 16, "-.4", 70, "1")
+        self.api.fill("A2", 16, "-.6", 70, "2")
         self.api.fill("A", 40_000, -1, 61)
         self.api.fill("A1", 40_001, -1, 61)
         self.api.fill("B", 40_002, 2, 61)
-        self.api.fill("A2", 40_003, 5, 75)
-        self.api.fund("A2", 40_004, 6, "-50")
+        self.api.fill("A2", 40_003, -5, 75)
+        self.api.fund("A2", 40_004, -6, "-50")
         self.api.fill("A2", 40_005, 1, 20, coin="BTC")
         self.api.now = BASE + 60_000
         self.monitor = live.Monitor(self.path, self.cfg, threading.Event())
@@ -48,6 +48,10 @@ class CallComparisonTests(SyncTestCase):
         self.assertEqual([w["name"] for w in comp["wallets"]], ["A2"])
         self.assertEqual(comp["wallets"][0]["margin"], 35)
         self.assertEqual(len(comp["rows"]), 2)
+        signal, = calls["bySignal"]
+        self.assertTrue(all(r["opposite"] and r["signal"] == signal["signal"] for r in comp["rows"]))
+        self.assertEqual((signal["margin"], signal["opposite"]["margin"]), (30, 0))
+        self.assertEqual([w["name"] for w in signal["wallets"]], ["A1"])
         self.assertEqual(report["all"]["fees"], D(".06"))
         self.assertEqual(report["all"]["funding"], 0)
         self.assertEqual(report["all"]["netLoss"], D(".06"))

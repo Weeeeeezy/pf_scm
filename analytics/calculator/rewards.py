@@ -16,8 +16,8 @@ def reward_report(book, net, alerts, source=None, coin=None, since=None, until=N
     # the opposite side. A timestamp alone cannot resolve such a collision.
     openings = Counter()
     for leader in {r["leader"] for r in selected}:
-        for (market, _), windows in leader_windows(book, leader).items():
-            openings.update((leader, market, start) for start, _, _ in windows)
+        for market, windows in leader_windows(book, leader).items():
+            openings.update((leader, market, w.start) for w in windows)
 
     rows = []
     for reward in sorted(selected, key=lambda r: r["start"], reverse=True):

@@ -3,10 +3,10 @@ import assert from 'node:assert/strict';
 import { lastIncrease, lateCloseQty, lateEntries, pairLabel, positionView, reconciliation } from './view.js';
 
 const cycles = [
-  { id: 1, coin: 'SOL', status: 'MATCHED', end: 100 },
+  { id: 1, coin: 'SOL', status: 'MATCHED', sourceEnd: 90, end: 100 },
   { id: 2, coin: 'ETH', status: 'UNASSIGNED', end: null },
   { id: 3, coin: 'SOL', status: 'LATE', sourceEnd: 50, end: null },
-  { id: 4, coin: 'SOL', status: 'PARTIAL', end: 70 },
+  { id: 4, coin: 'SOL', status: 'PARTIAL', sourceEnd: null, end: null, source: 'a', side: 'short', openSize: '5' },
 ];
 const contracts = [
   { coin: 'ETH', overview: { all: {} }, mirrors: {}, other: { all: {} } },
@@ -23,15 +23,33 @@ test('group order and totals come from the report, row order from cycles', () =>
   assert.equal(active, cycles[2]);
 });
 
-test('open and closed use the end of the pair and exclude unassigned hedge fills', () => {
+test('open and closed use the source exit even if its shared hedge continues', () => {
   const open = positionView(data, 'other', 'open', 2);
   assert.equal(open.active, undefined);
-  assert.deepEqual(open.groups.map(group => group.rows), [[cycles[2]]]);
-  const closed = positionView(data, 'other', 'closed', 3);
+  assert.deepEqual(open.groups.map(group => group.rows.map(c => c.id)), [[4]]);
+  const closed = positionView(data, 'other', 'closed', 4);
   assert.equal(closed.active, undefined);
-  assert.deepEqual(closed.groups[0].rows, [cycles[3]]);
+  assert.deepEqual(closed.groups[0].rows, [cycles[2]]);
   assert.deepEqual(positionView(data, 'mirrors', 'closed').groups[0].rows, [cycles[0]]);
   assert.deepEqual(positionView(data, 'mirrors', 'open').groups, []);
+});
+
+test('live hedge uses the whole ticker and never confirms a stale or changed source size', () => {
+  const market = { coin: 'SOL', status: 'OFFSET', sourceSize: '-2', hedgeSize: '2', delta: '0',
+    legs: [{ wallet: 'a', size: '-5' }, { wallet: 'b', size: '3' }] };
+  const live = { rows: [market], fresh: true };
+  const active = () => positionView(data, 'overview', 'open', 4, live).active;
+  assert.equal(active().currentHedge.tone, 'gain');
+  assert.equal(active().status, 'PARTIAL');
+  assert.equal(cycles[3].currentHedge, undefined);
+  live.fresh = false;
+  assert.equal(active().currentHedge.tone, 'subtle');
+  live.fresh = true;
+  market.legs[0].size = '5';
+  assert.equal(active().currentHedge.tone, 'subtle');
+  market.legs[0].size = '-5';
+  Object.assign(market, { status: 'SHORTFALL', delta: '-0.4', hedgeSize: '1.6' });
+  assert.equal(active().currentHedge.label, 'Хедж 80%');
 });
 
 test('the entry margin belongs to the last increase, not a later hedge or exit', () => {
@@ -41,12 +59,12 @@ test('the entry margin belongs to the last increase, not a later hedge or exit',
 });
 
 test('manual recovery stays in discrepancies and overview for open and closed positions', () => {
-  const recovered = [null, 100].map((end, id) => ({ id, coin: 'SOL', status: 'RECONCILED', end }));
+  const recovered = [null, 100].map((end, id) => ({ id, coin: 'SOL', status: 'RECONCILED', sourceEnd: end, end }));
   const data = { cycles: recovered, contracts };
   assert.deepEqual(positionView(data, 'mirrors', 'all').groups[0].rows, []);
-  assert.deepEqual(positionView(data, 'other', 'open').groups[0].rows, [recovered[0]]);
+  assert.equal(positionView(data, 'other', 'open').groups[0].rows[0].id, recovered[0].id);
   assert.deepEqual(positionView(data, 'other', 'closed').groups[0].rows, [recovered[1]]);
-  assert.deepEqual(positionView(data, 'overview', 'all').groups[1].rows, recovered);
+  assert.deepEqual(positionView(data, 'overview', 'all').groups[1].rows.map(row => row.id), [0, 1]);
 });
 
 test('two carried portions of a long are counted separately from the other account', () => {

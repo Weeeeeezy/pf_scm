@@ -65,15 +65,18 @@ class AccountBalances(SyncTestCase):
         self.assertEqual(api.usdc_balance.call_count, 4)
         self.assertEqual(rows["B"], dict(name="B", hedge=True, mode="unifiedAccount",
             balance=D(0), balanceFresh=True, balanceTime=12345000,
-            marginUsed=D("98.460001"), marginFresh=True, marginTime=BASE))
+            positionsFresh=True, marginUsed=D("98.460001"), marginFresh=True, marginTime=BASE))
         self.assertEqual(rows["A"]["marginUsed"], 0)
         self.assertTrue(rows["A"]["marginFresh"])
         self.assertIsNone(rows["A1"]["marginUsed"])
+        self.assertTrue(rows["A1"]["positionsFresh"])  # Size known, margin missing.
+        self.assertFalse(rows["A2"]["positionsFresh"])
         self.assertIsNone(rows["A2"]["marginUsed"])
         with patch("analytics.live.monotonic", return_value=101 + live.MAX_AGE):
             row = self.accounts()["B"]
             self.assertTrue(row["balanceFresh"])
             self.assertFalse(row["marginFresh"])
+            self.assertFalse(row["positionsFresh"])
             self.assertIsNone(row["marginUsed"])
         with patch("analytics.live.monotonic", return_value=101 + live.MAX_BALANCE_AGE):
             self.monitor.update("B", (BASE + 1, {}), notify=False)

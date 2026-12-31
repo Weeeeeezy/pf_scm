@@ -1,7 +1,9 @@
 """Attribute each follower increase to its assigned leader, independently of hedge matching."""
 from bisect import bisect_right
 from collections import defaultdict
+from dataclasses import dataclass
 from decimal import Decimal as D
+from operator import attrgetter
 
 from ..events import ZERO
 from ..margins import entry_margin
@@ -9,19 +11,38 @@ from .accounting import portfolio
 from .history import during
 
 
-def leader_windows(book, leader):
-    """Use sourceEnd, never a delayed or missing hedge close. All windows are [start, end)."""
+@dataclass(frozen=True)
+class Window:
+    signal: str
+    start: int
+    end: int | None
+    side: str
+
+
+def leader_windows(book, leader, cutoff=None, coin=None, since=None, until=None):
+    """One timeline per market. Direction classifies a fill only after the time match."""
     windows = defaultdict(list)
     for cycle in book["cycles"]:
         if cycle["source"] != leader or cycle["status"] == "UNASSIGNED":
             continue
+        market, start, end = cycle["coin"], cycle["start"], cycle["sourceEnd"]
+        if coin and market != coin:
+            continue
+        if cutoff is not None:
+            if start >= cutoff:
+                continue
+            end = min(end, cutoff) if end is not None else cutoff
+        # Select overlapping windows, keeping the real opening time for the label.
+        if (until is not None and start >= until) or (since is not None and end is not None and end <= since):
+            continue
         first = next(leg for leg in cycle["legs"] if leg["wallet"] == leader)
         if D(first["start"]) != 0:
             continue  # The journal began mid-position. Opening direction/time are unknown.
-        key = (cycle["coin"], D(first["qty"]) > 0)
-        windows[key].append((cycle["start"], cycle["sourceEnd"], cycle["id"]))
+        side = "long" if D(first["qty"]) > 0 else "short"
+        windows[market].append(Window(cycle["id"], start, end, side))
     for entries in windows.values():
-        entries.sort(key=lambda x: (x[0], x[2]))
+        # At a same-millisecond reversal only the final position can remain active.
+        entries.sort(key=lambda w: (w.start, w.end != w.start, w.signal))
     return windows
 
 
@@ -54,17 +75,18 @@ def matched_entries(cycles, leader, windows, accounts, coin, since, until, joine
             qty, start = D(leg["qty"]), D(leg["start"])
             if qty * start < 0:
                 continue  # Reversals have already been split into an exit and a fresh entry.
-            intervals = windows.get((leg["coin"], qty > 0), ())
-            i = bisect_right(intervals, t, key=lambda x: x[0]) - 1
+            intervals = windows.get(leg["coin"], ())
+            i = bisect_right(intervals, t, key=attrgetter("start")) - 1
             if i < 0:
                 continue
-            opened, closed, signal = intervals[i]
-            if closed is not None and t >= closed:
+            window = intervals[i]
+            if window.end is not None and t >= window.end:
                 continue
             amount, basis = entry_margin(leg)
             row = dict(id=leg["uid"], position=cycle["id"], source=name, coin=leg["coin"],
                        time=t, qty=qty, price=leg["price"], leverage=leg["leverage"],
-                       leader=leader, signal=signal, leaderStart=opened, leaderEnd=closed, addition=bool(start),
+                       leader=leader, signal=window.signal, leaderStart=window.start, leaderEnd=window.end,
+                       leaderSide=window.side, opposite=(qty > 0) != (window.side == "long"), addition=bool(start),
                        margin=amount, basis=basis, marginTime=leg.get("marginTime"),
                        historicalEstimate=leg.get("historicalEstimate", False))
             rows.append(row)
@@ -72,11 +94,28 @@ def matched_entries(cycles, leader, windows, accounts, coin, since, until, joine
     return rows
 
 
-def by_account(rows, names=()):
+def direction_totals(rows):
+    return dict(**totals(rows), same=totals([r for r in rows if not r["opposite"]]),
+                opposite=totals([r for r in rows if r["opposite"]]))
+
+
+def by_account(rows, names=(), summarize=totals):
     grouped = {name: [] for name in names}
     for r in rows:
         grouped.setdefault(r["source"], []).append(r)
-    return [dict(name=name, **totals(items)) for name, items in sorted(grouped.items())]
+    return [dict(name=name, **summarize(items)) for name, items in sorted(grouped.items())]
+
+
+def by_signal(leader, windows, rows, include_empty):
+    grouped = defaultdict(list)
+    for row in rows:
+        grouped[row["signal"]].append(row)
+    for coin, intervals in windows.items():
+        for w in intervals:
+            entries = grouped[w.signal]
+            if entries or include_empty:
+                yield dict(signal=w.signal, leader=leader, coin=coin, side=w.side, start=w.start, end=w.end,
+                           wallets=by_account(entries, summarize=direction_totals), **direction_totals(entries))
 
 
 def compare_tail(book, group, windows, rows, coin, since, until):
@@ -94,7 +133,7 @@ def compare_tail(book, group, windows, rows, coin, since, until):
 def call_report(book, source=None, coin=None, since=None, until=None):
     if not book.get("callGroups"):
         return None
-    groups, rows = [], []
+    groups, rows, signals = [], [], []
     history = book.get("callHistory", [])
     joined = {name: g["until"] for g in history for name in (g["leader"], *g["followers"])}
     for group in book["callGroups"] + history:
@@ -106,26 +145,28 @@ def call_report(book, source=None, coin=None, since=None, until=None):
                 continue
             end = cutoff if until is None else min(until, cutoff)
         leader = group["leader"]
-        windows = leader_windows(book, leader)
+        windows = leader_windows(book, leader, cutoff, coin, since, end)
         followers = [name for name in group["followers"]
                      if cutoff is not None or end is None or joined.get(name, 0) < end]
         names = {name for name in followers if not source or name == source}
         entries = matched_entries(book["cycles"], leader, windows, names, coin, since, end,
                                   joined if cutoff is None else None)
-        if cutoff is not None and not entries:
+        if cutoff is not None and not entries and (source or not windows):
             continue
+        signals.extend(by_signal(leader, windows, entries, include_empty=not source))
         comparison = None
         if group["observers"] and not source:
             comparison = compare_tail(book, group, windows, entries, coin, since, until)
         groups.append(dict(group, followers=followers, wallets=by_account(entries, names),
-                           comparison=comparison, **totals(entries)))
+                           comparison=comparison, **direction_totals(entries)))
         rows.extend(entries)
     rows.sort(key=lambda r: (r["time"], r["id"]), reverse=True)
+    signals.sort(key=lambda r: (r["start"], r["signal"]), reverse=True)
     # Keep the original single-leader API without combining unrelated Tail Vol. comparisons.
     single = groups[0] if len(book["callGroups"]) == 1 else None
     return dict(leader=single["leader"] if single else None, excluded=book["callExcluded"],
                 comparison=single["comparison"] if single else None, groups=groups,
-                rows=rows, wallets=by_account(rows), **totals(rows))
+                rows=rows, bySignal=signals, wallets=by_account(rows), **direction_totals(rows))
 
 
 def call_portfolio(book, calls, by_id):

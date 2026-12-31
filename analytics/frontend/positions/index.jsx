@@ -23,7 +23,7 @@ function Position({ cycle: c, inspect }) {
       {c.called && <small className="call-flag">По коллу</small>}</Cell>
     <Cell className="status-cell"><PositionState cycle={c} /></Cell>
     <Cell className="position-time">
-      <span>{stamp(c.start)}</span><small>{stamp(c.end ?? c.sourceEnd)}</small>
+      <span>{stamp(c.start)}</span><small>{stamp(c.sourceEnd ?? c.end)}</small>
     </Cell>
     <Cell align="right" data-label="Открыто сейчас" className="open-size">
       <OpenSize cycle={c} />
@@ -70,10 +70,10 @@ function ContractGroup({ coin, totals, rows, inspect, initial }) {
   </section>;
 }
 
-export function Positions({ data }) {
+export function Positions({ data, live }) {
   const [filter, setFilter] = useState('open');
   const [selected, setSelected] = useState(null);
-  const { groups, active } = positionView(data, 'overview', filter, selected);
+  const { groups, active } = positionView(data, 'overview', filter, selected, live);
   return <Paper variant="outlined" className="panel positions">
     <PanelHead title={title} count={groups.length}>
       <ToggleButtonGroup size="small" value={filter} exclusive aria-label="Статус позиции"

@@ -276,6 +276,11 @@ class AnalyticsTests(SyncTestCase):
         self.assertEqual((old["openSize"], old["size"]), (0, D("12.31")))
         self.assertEqual(old["openNotionalUsd"], 0)
         self.assertEqual((new["openSize"], new["size"]), (D("8.16"), D("8.16")))
+        market = result["contracts"][0]["overview"]
+        self.assertEqual((market["open"]["cycles"], market["closed"]["cycles"]), (1, 1))
+        self.assertEqual(market["closed"]["positions"], old["positions"])
+        self.assertEqual(market["open"]["net"], new["net"])
+        self.assertEqual(market["closed"]["net"] + market["open"]["net"], result["all"]["net"])
         self.assertEqual(new["status"], "MATCHED")
         self.assertEqual(new["pumpMargin"]["entry"], D("491.05248"))
         self.assertEqual(new["legs"][0]["leverage"], 1)
