@@ -35,6 +35,7 @@ class Runtime:
         threads = [
             threading.Thread(target=self.worker, args=(api,), daemon=True),
             threading.Thread(target=self.monitor.backup, args=(api, self.stop), daemon=True),
+            threading.Thread(target=self.monitor.poll_balances, args=(api, self.stop), daemon=True),
         ]
         if self.stream:
             threads.append(threading.Thread(

@@ -63,6 +63,11 @@ export function Quantity({ value, coin, signed = false }) {
   return <Amount value={value} digits={10} unit={coin} signed={signed} />;
 }
 
+export function Usd({ value }) {
+  if (+value > 0 && +value < 0.01) return <span className="amount">&lt; 0,01<span className="unit"> USD</span></span>;
+  return <Amount value={value} unit="USD" digits={2} min={2} />;
+}
+
 export function Empty({ children = 'За этот период данных нет' }) {
   return <div className="empty"><Inbox size={24} strokeWidth={1.6} />{children}</div>;
 }

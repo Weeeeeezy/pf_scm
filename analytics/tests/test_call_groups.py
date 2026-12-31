@@ -1,8 +1,9 @@
 from dataclasses import replace
 from decimal import Decimal as D
+import json
 
 from analytics import calculator, database, sync
-from analytics.config import CallGroup, Wallet, load_config
+from analytics.config import ArchivedGroup, CallGroup, Wallet, load_config
 from analytics.tests.fixtures import BASE, CFG, SyncTestCase
 
 
@@ -24,12 +25,16 @@ class CallGroupTests(SyncTestCase):
         with database.connect(self.path) as db:
             return calculator.report(database.load_book(db, cfg or self.cfg), **filters)
 
-    def test_config_validates_exclusive_follower_and_observer_assignments(self):
-        path = self.path.with_suffix(".toml")
+    def accounts_toml(self):
         accounts = ""
         for w in self.cfg.wallets + self.cfg.observers:
             section = "[hedge]" if w.hedge else "[[call_observers]]" if w in self.cfg.observers else "[[sources]]"
             accounts += f'{section}\nname = "{w.name}"\naddress = "{w.address}"\n'
+        return accounts
+
+    def test_config_validates_exclusive_follower_and_observer_assignments(self):
+        path = self.path.with_suffix(".toml")
+        accounts = self.accounts_toml()
         groups = """network = "mainnet"
 [[call_groups]]
 leader = "A"
@@ -56,6 +61,69 @@ followers = ["A3"]
                         encoding="utf-8")
         with self.assertRaises(ValueError):
             load_config(path)
+
+    def test_archive_requires_known_accounts_and_an_unambiguous_cutoff(self):
+        path = self.path.with_suffix(".toml")
+        groups = """network = "mainnet"
+[[call_groups]]
+leader = "A"
+followers = ["A1", "A2", "A3"]
+observers = ["outside"]
+[[call_history]]
+leader = "A2"
+followers = ["A3"]
+until = 2026-12-29T16:53:24.584Z
+"""
+        path.write_text(groups + self.accounts_toml(), encoding="utf-8")
+        self.assertEqual(load_config(path).call_history, (ArchivedGroup("A2", ("A3",), 1798563204584),))
+        for bad in (groups.replace("584Z", "584"), groups.replace('leader = "A2"', 'leader = "missing"'),
+                    *(groups.replace('["A3"]', f'["{n}"]') for n in ("A2", "B", "outside", "absent"))):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                path.write_text(bad + self.accounts_toml(), encoding="utf-8")
+                load_config(path)
+
+    def test_caller_handoff_assigns_each_entry_once_and_survives_replay(self):
+        cutoff = BASE + 20
+        cfg = replace(self.cfg, call_groups=(CallGroup("A", ("A1", "A2", "A3", "idle"), ("outside",)),),
+                      call_history=(ArchivedGroup("A2", ("A3",), cutoff),))
+        fill = self.api.fill
+        fill("A", 10, 1)
+        fill("A2", 12, 2)  # Still a caller, even though A is long too.
+        fill("A1", 13, 1, fee=".03")
+        fill("A3", 19, 1, fee=".02")
+        fill("A3", 20, 2, fee=".04")  # Same position, new caller at the boundary.
+        fill("A2", 21, 1, fee=".01")
+        fill("outside", 22, 3)
+        fill("B", 23, -8)
+        sync.sync(self.path, self.cfg, self.api)
+        before = self.report()
+        report = self.report(cfg)
+        calls = report["calls"]
+        self.assertEqual(calls["leader"], "A")
+        self.assertEqual([(r["time"] - BASE, r["leader"], r["source"]) for r in calls["rows"]],
+                         [(21, "A", "A2"), (20, "A", "A3"), (19, "A2", "A3"), (13, "A", "A1")])
+        self.assertEqual((calls["margin"], calls["positions"]), (250, 3))
+        groups = {g["leader"]: g for g in calls["groups"]}
+        self.assertNotIn("until", groups["A"])
+        self.assertEqual(groups["A2"]["until"], cutoff)
+        self.assertEqual((groups["A"]["margin"], groups["A2"]["margin"]), (200, 50))
+        self.assertEqual(groups["A"]["comparison"]["margin"], 350)
+        self.assertEqual(report["all"], before["all"])
+        self.assertEqual(report["callPositions"]["fees"], D(".10"))
+        self.assertEqual(sum(g["callPositions"]["fees"] for g in groups.values()), D(".10"))
+        self.assertEqual(self.report(cfg, source="A3", until=cutoff)["calls"]["margin"], 50)
+        recent = self.report(cfg, since=cutoff)["calls"]
+        self.assertEqual([g["leader"] for g in recent["groups"]], ["A"])
+        self.assertEqual(recent["margin"], 150)
+        self.assertEqual({w["name"]: w["margin"] for w in recent["groups"][0]["wallets"]},
+                         {"A1": 0, "A2": 50, "A3": 100, "idle": 0})
+        self.assertEqual(self.report(cfg, coin="BTC")["calls"]["margin"], 0)
+        database.initialize(self.path)
+        _, added = sync.sync(self.path, cfg, self.api)
+        self.assertFalse(any(added.values()))
+        # A rebuilt book uses Decimal, a cached one contains the same wire values as strings.
+        self.assertEqual(json.loads(database.encode(self.report(cfg))), json.loads(database.encode(report)))
+        self.assertNotEqual(self.report(replace(cfg, call_history=()))["calls"]["margin"], calls["margin"])
 
     def test_simultaneous_leaders_share_one_hedge_without_repeating_fees_or_pnl(self):
         fill = self.api.fill

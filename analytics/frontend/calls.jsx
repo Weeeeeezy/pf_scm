@@ -5,7 +5,7 @@ import { Metric, Results } from './summary.jsx';
 import { CallTotal, MarginValue } from './margin.jsx';
 import { Time } from './fills.jsx';
 import { leverageLabel, stamp } from './format.js';
-import { callView } from './call-view.js';
+import { callView, leaderLabel } from './call-view.js';
 
 function CallEntries({ rows, title }) {
   const { pageRows, pager } = useRowPage(rows);
@@ -77,7 +77,8 @@ function TailComparison({ group }) {
 
 function CallGroup({ group }) {
   return <Paper variant="outlined" className="panel call-group">
-    <Account name={group.leader} full role="Коллер" />
+    <Account name={group.leader} full role={group.until == null ? 'Коллер' : 'Архив'} />
+    {group.until != null && <small>Входы до {stamp(group.until, true)} UTC</small>}
     {group.followers.length > 0 && <div className="call-followers">
       <small>Тейлеры</small>
       {group.followers.map(name => <span key={name}>{name}</span>)}
@@ -104,7 +105,7 @@ export function Calls({ calls, totals, leader, onLeaderChange }) {
         onChange={(_, name) => { if (name !== null) onLeaderChange(name); }}>
         <ToggleButton value="">Все</ToggleButton>
         {calls.groups.map(group => <ToggleButton key={group.leader} value={group.leader}>
-          {group.leader}
+          {leaderLabel(group)}
         </ToggleButton>)}
       </ToggleButtonGroup>}
       <p>Считаем входы и доборы тейлера по тому же тикеру и в ту же сторону,
@@ -119,7 +120,7 @@ export function Calls({ calls, totals, leader, onLeaderChange }) {
         Без выходов · Коллов с входами {summary.signals}
       </Metric>
       <Metric icon={Layers} title="Позиции" value={summary.positions}>
-        Активных счетов · {wallets.filter(w => w.fills > 0).length} &nbsp; Исполнений · {summary.fills}
+        Активных счетов · {view.activeCount} &nbsp; Исполнений · {summary.fills}
       </Metric>
       <Metric icon={CircleCheck} title="По снимкам биржи"
         value={<Amount value={summary.actual} digits={2} min={2} />}>Входов · {summary.actualCount}</Metric>
@@ -131,10 +132,10 @@ export function Calls({ calls, totals, leader, onLeaderChange }) {
     {summary.fills > 0 && <Results totals={view.totals} calls />}
     {groups.map(group => <TailComparison key={group.leader} group={group} />)}
     {wallets.length > 0 && <Paper variant="outlined" className="panel">
-        <PanelHead title="Маржа по счетам" count={wallets.length} />
+        <PanelHead title="Маржа по счетам" count={view.accountCount} />
         <GridTable title="Вклад счетов в коллы" columns={['Тейлер и адрес', 'Коллер', '>Позиции', '>Исполнения',
           '>Факт', '>Расчёт', '>Маржа входов']}>
-          {wallets.map(w => <Row key={w.name}>
+          {wallets.map(w => <Row key={JSON.stringify([w.leader, w.name])}>
             <Cell><Account name={w.name} full /></Cell><Cell>{w.leader}</Cell>
             <Cell align="right">{w.positions}</Cell>
             <Cell align="right">{w.fills}</Cell>

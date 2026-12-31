@@ -55,7 +55,7 @@ def main():
         calls = _call_summary(calls)
     print(database.encode(dict(utc=datetime.fromtimestamp(book["asof"]/1000, timezone.utc).isoformat(),
         added=added, records={k: len(book[k]) for k in ("fills", "funding", "orders", "cycles")},
-        calls=calls,
+        calls=calls, rewards=r["rewards"],
         **{k: r[k] for k in ("callPositions", "all", "mirrored", "closed", "opened", "other", "alerts")})))
     return 0
 

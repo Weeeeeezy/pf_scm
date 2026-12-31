@@ -53,7 +53,7 @@ code {font: 12px/1.5 Consolas, "SFMono-Regular", monospace}
 .wrap {width: min(1440px, 93%); margin: 0 auto}
 .top {border-bottom: 1px solid var(--border); background: #10141e}
 .bar,.brand,.status,.intro,.filters,.filter-label,.timestamp,.dates,footer,footer span,
-.panel-head,.metric-name,.legend,.journal-head,.journal-head>div:not(.MuiTabs-root),
+.panel-head,.metric-name,.journal-head,.journal-head>div:not(.MuiTabs-root),
 .address-pair,.detail-period,.detail-title,.identity,.journal-sums {display: flex; align-items: center}
 .bar {gap: clamp(24px, 4vw, 64px); min-height: 66px}
 .brand {gap: 9px; font-size: 23px; font-weight: 700; letter-spacing: -.7px}
@@ -86,15 +86,14 @@ main.wrap {display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap)
 footer {justify-content: space-between; flex-wrap: wrap; color: var(--muted); font-size: 12px; gap: 8px; padding: 4px 2px}
 footer span {gap: 6px}
 
-/* Summary and chart */
-.metrics,.analysis {display: grid; gap: var(--gap); min-width: 0}
+/* Summary */
+.metrics {display: grid; gap: var(--gap); min-width: 0}
 .metrics {grid-template-columns: repeat(5, minmax(0, 1fr))}
 .metric,.panel {border-color: var(--border); background: var(--paper); border-radius: 15px; min-width: 0; overflow: hidden}
 .metric {display: flex; flex-direction: column; gap: 9px; padding: 17px var(--pad) 16px}
 .metrics>.metric:first-child {background: linear-gradient(115deg,#222240,#181d2b 95%); border-color: #3e3a65}
 .margin-card .metric {height: 100%; cursor: help}
-.call-margin .metric {cursor: pointer; border-color: #3a3955; background: #191b2e}
-.call-margin:hover .metric,.call-margin:focus-visible .metric {border-color: var(--violet)}
+.call-margin .metric { border-color: #3a3955; background: #191b2e}
 .metric-name {font-size: 13.5px; font-weight: 500; gap: 9px; color: #c4cce0}
 .metric-name svg {color: var(--violet); flex-shrink: 0}
 .metric-value {font-size: clamp(21px, 1.85vw, 29px); line-height: 1.2; letter-spacing: -.55px; font-weight: 500}
@@ -111,26 +110,12 @@ footer span {gap: 6px}
 .results .result-scope {justify-items: start; font-size: 15px}
 .result-net {border-left: 1px solid var(--border)}
 .result-note {grid-column: 1 / -1; border-top: 1px solid var(--border); padding-top: 10px}
-.analysis {grid-template-columns: minmax(0, 1.95fr) minmax(352px, 1fr)}
 .panel-head {justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 18px var(--pad)}
 .panel-head h2 {display: flex; gap: 10px; align-items: center}
 .panel-head .count {background: #292e42; color: #c6cae1; display: inline-block; font-size: 12px; line-height: 22px;
   padding: 0 7px; min-width: 22px; text-align: center; border-radius: 7px}
-.graph .panel-head {padding-bottom: 4px}
-.graph>.hint {padding-inline: var(--pad)}
-.legend {color: var(--violet); gap: 7px; font-size: 12px; font-weight: 500}
-.plot {margin: 10px var(--pad) 16px 10px; position: relative; font-size: 11.5px}
-.plot svg {display: block; overflow: visible}
-.plot text {fill: var(--muted)}
-.plot .guide {stroke: #30384a; stroke-dasharray: 4 5}
-.plot circle {cursor: crosshair}
-.chart-tip {position: absolute; width: min(245px, 100%); background: #202636; border: 1px solid #39425a;
-  border-radius: 10px; padding: 10px 12px; font-size: 12px; box-shadow: 0 4px 18px #0005; pointer-events: none}
-.chart-tip small {display: block; margin: 2px 0 6px; overflow-wrap: anywhere}
-.chart-tip div {display: flex; justify-content: space-between; align-items: center; gap: 4px}
 .empty {min-height: 154px; padding: 20px; color: var(--muted); display: grid; place-content: center;
   justify-items: center; text-align: center; gap: 12px}
-.graph .empty {min-height: 205px}
 .costs {display: flex; flex-direction: column}
 .fee-lines {display: flex; flex-direction: column; gap: 11px; flex-grow: 1; justify-content: space-between;
   padding: 0 var(--pad) 18px; font-size: 13px}
@@ -177,7 +162,7 @@ footer span {gap: 6px}
 .liq-distance b.caution {background: #ffc28420}
 .liq-distance b.unavailable {background: #ffffff0a; color: var(--muted)}
 .live-legs {background: #101520}
-.live-leg {grid-template-columns: 2fr 1fr 1fr 1fr}
+.live-leg {grid-template-columns: minmax(0,2.4fr) repeat(4,minmax(0,1fr))}
 .session {border-top: 1px solid var(--border); background: #101520}
 .session-head,.session-head>span,.ticker-name {display: flex; align-items: center; gap: 8px}
 .session-head {padding: 5px var(--pad); flex-wrap: wrap; gap: 3px 14px; color: var(--muted); font-size: 13px}
@@ -213,7 +198,8 @@ footer span {gap: 6px}
   .metric-name {font-size: 12.5px}
 }
 @media (max-width: 980px) {
-  .live-leg {grid-template-columns: 1.8fr 1fr 1fr 1fr}
+  .live-leg {grid-template-columns: repeat(4,minmax(0,1fr))}
+  .live-leg .account {grid-column: 1 / -1}
   .live-line,.live-leg {font-size: 13px}
   .margin-card {grid-column: 1 / -1}
   .margin-card .metric {flex-direction: row; align-items: center; flex-wrap: wrap; gap: 6px 12px}
@@ -225,7 +211,6 @@ footer span {gap: 6px}
   .live-line>span:nth-child(4) {grid-column: 1 / -1}
   .live-extra {grid-column: 1 / -1; justify-content: space-between}
   .live-leg {grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px}
-  .live-leg .account {grid-column: 1 / -1}
   .live-totals,.live-head small {font-size: 12px}
 }
 /* Positions, accounts and ledger */
@@ -242,6 +227,7 @@ footer span {gap: 6px}
 .table-scroll tbody tr:last-child td {border-bottom: 0}
 .table-scroll time small,.position-time small {display: block; color: var(--muted); margin-top: 2px; font-size: 12px}
 .position {cursor: pointer}
+.position .open-size .amount,.detail-sizes .amount {font-weight: 500}
 .position .net {font-weight: 500; font-size: 14px}
 .position .instrument button {display: inline-flex; align-items: center; color: inherit; gap: 9px; border: 0;
   text-align: left; padding: 0; background: none; cursor: pointer; border-radius: 4px}
@@ -258,7 +244,6 @@ footer span {gap: 6px}
 .account code {font-size: 12px; color: #acb9d1; display: block; user-select: all; width: fit-content}
 .account .short-address {display: none}
 .account.full code,.manual-address {white-space: normal; overflow-wrap: anywhere; user-select: all}
-.wallet-list .account.full code {white-space: nowrap}
 .state {display: grid; justify-items: start; gap: 4px}
 .state .MuiChip-root {font-weight: 500; font-size: 11.5px; height: 23px; border-radius: 7px}
 .state .MuiChip-label {display: flex; align-items: center; gap: 5px; padding-inline: 8px}
@@ -282,20 +267,31 @@ footer span {gap: 6px}
 .address-pair {gap: var(--pad); flex-wrap: wrap; padding: 14px; border: 1px solid var(--border); border-radius: 12px}
 .detail-metrics {display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 20px 10px; padding: 6px 0; font-size: 16px}
 .detail-metrics small {display: block; margin-bottom: 4px}
+.detail-sizes {grid-template-columns: repeat(2, minmax(0,1fr)); padding: 0}
+.detail-sizes .amount {white-space: normal; overflow-wrap: anywhere}
 .detail-content .table-scroll {align-self: start}
 .detail-content .table-scroll .MuiTableCell-root {padding-inline: 10px}
 .details .account:not(.full) .long-address {display: none}
 .details .account:not(.full) .short-address {display: inline}
 
+@media (min-width: 1221px) and (max-width: 1540px) {
+  .position-list .account code {max-width: 22ch; white-space: normal; overflow-wrap: anywhere}
+}
+@media (max-width: 1420px) {
+  .position-list .MuiTableCell-root {padding-inline: 8px}
+}
 @media (max-width: 1320px) {
   :root {--pad: 17px; --gap: 14px}
   .wrap {width: 95%}
   .table-scroll .MuiTableCell-root {padding-inline: 10px}
+  .position-list .MuiTableCell-root {padding-inline: 7px}
   .journal .account .long-address {display: none}
   .journal .account .short-address {display: inline}
 }
 @media (max-width: 1220px) {
-  .wallet-list .account.full code {max-width: 175px; white-space: normal}
+  .position-list .amount .unit {display: block; font-size: 10.5px}
+  .position-list .account .long-address {display: none}
+  .position-list .account .short-address {display: inline}
 }
 @media (max-width: 1150px) {
   .table-scroll .account:not(.full) .long-address {display: none}
@@ -306,6 +302,11 @@ footer span {gap: 6px}
   .table-scroll .MuiTableCell-root {padding-inline: 8px; font-size: 12.5px}
   .table-scroll .MuiTableCell-head {font-size: 11.5px}
   .table-scroll .amount .unit {display: block; font-size: 10.5px}
+  .position-list .MuiTableCell-head {white-space: normal}
+  .position-list .MuiTableCell-root {padding-inline: 6px}
+  .position-list .instrument button {gap: 3px}
+  .position-list .caret {width: 12px}
+  .position-list .match {display: block; max-width: 100px; white-space: normal}
 }
 @media (max-width: 980px) {
   .results {grid-template-columns: repeat(3, minmax(0, 1fr))}
@@ -313,36 +314,15 @@ footer span {gap: 6px}
   .results>div {justify-items: start; font-size: 15px}
   .result-net {border: none}
   .metrics {grid-template-columns: repeat(2, minmax(0, 1fr))}
-  .analysis {grid-template-columns: minmax(0, 1.4fr) minmax(315px, 1fr)}
   .navigation .MuiTab-root {padding-inline: 10px; font-size: 13px}
   .filters {justify-content: flex-start}
   .dates {justify-content: flex-start}
   .intro {margin-bottom: 0}
   .metric-value {font-size: 24px}
-  .position-list .MuiTableCell-root {padding-inline: 5px}
-  .position-list .instrument button {gap: 3px}
-  .position-list .caret {width: 12px}
-  .wallet-list table,.wallet-list tbody {display: block}
-  .wallet-list thead {display: none}
-  .wallet-list tbody tr {display: grid; grid-template-columns: repeat(4,1fr); gap: 10px; padding: 16px; border-top: 1px solid var(--border)}
-  .wallet-list tbody tr td.MuiTableCell-root {display: block; border: none; padding: 0; text-align: left}
-  .wallet-list tbody td:first-child {grid-column: 1 / -1}
-  .wallet-list .account.full code {max-width: 100%}
-  .wallet-list td[data-label]::before,.position td[data-label]::before {content: attr(data-label); display: block; color: var(--muted); font-size: 11px; margin-bottom: 3px}
-  .position td[data-label]::before {display: none}
-}
-@media (max-width: 860px) {
-  :root {--gap: 12px; --pad: 15px}
-  .wrap {width: calc(100% - 32px)}
-  .bar {flex-wrap: wrap; justify-content: space-between; row-gap: 0; padding-top: 11px}
-  .exchange {display: inline}
-  .navigation {order: 3; width: 100%; min-height: 46px; margin-top: 4px}
-  .navigation .MuiTab-root {min-height: 46px; flex: 1 0 auto; padding: 0 9px}
-  main.wrap {padding-top: 20px}
-  h1 {font-size: 26px}
+  .position td[data-label]::before {content: attr(data-label); display: block; color: var(--muted); font-size: 11px; margin-bottom: 3px}
   .position-list table,.position-list tbody {display: block}
   .position-list thead {display: none}
-  .position-list .position {display: grid; grid-template-columns: repeat(4,minmax(0, 1fr)); padding: var(--pad);
+  .position-list .position {display: grid; grid-template-columns: repeat(3,minmax(0, 1fr)); padding: var(--pad);
     gap: 10px 4px; align-items: center; border-top: 1px solid var(--border)}
   .position td.MuiTableCell-root {border: none; padding: 0; text-align: left; font-size: 13px}
   .position .instrument {grid-column: 1; grid-row: 1}
@@ -353,13 +333,23 @@ footer span {gap: 6px}
   .position-list .account:not(.full) .long-address {display: inline; white-space: normal; overflow-wrap: anywhere}
   .position-list .account:not(.full) .short-address {display: none}
   .position-list .account code {white-space: normal}
-  .position td[data-label]::before {display: block}
-  .position .amount .unit,.wallet-list .amount .unit {display: inline}
+  .position .amount .unit {display: inline}
+  .position td[data-label] {align-self: start}
+}
+@media (max-width: 860px) {
+  :root {--gap: 12px; --pad: 15px}
+  .wrap {width: calc(100% - 32px)}
+  .bar {flex-wrap: wrap; justify-content: space-between; row-gap: 0; padding-top: 11px}
+  .exchange {display: inline}
+  .navigation {order: 3; width: 100%; min-height: 46px; margin-top: 4px}
+  .navigation .MuiTab-root {min-height: 46px; flex: 1 0 auto; padding: 0 9px}
+  main.wrap {padding-top: 20px}
+  h1 {font-size: 26px}
+  .live-leg .account code {overflow-wrap: anywhere}
   .detail-content .MuiTab-root,.journal-head .MuiTab-root {padding-inline: 10px; font-size: 13px}
   .address-pair>svg {display: none}
 }
 @media (max-width: 720px) {
-  .analysis {grid-template-columns: 1fr}
   .intro {align-items: stretch; flex-direction: column; gap: 13px}
   .filters {display: grid; grid-template-columns: repeat(2, minmax(0,1fr))}
   .filters .filter:first-child,.dates {grid-column: 1 / -1}
@@ -374,7 +364,6 @@ footer span {gap: 6px}
   .navigation {padding-top: 4px}
   .navigation .MuiTab-root {min-height: 48px; padding-bottom: 7px}
   .position .amount .unit {display: block}
-  .wallet-list tbody tr {grid-template-columns: repeat(2,minmax(0,1fr))}
   .detail-metrics {grid-template-columns: repeat(2,minmax(0,1fr)); font-size: 13px}
 }
 @media (max-width: 510px) {
@@ -400,8 +389,7 @@ footer span {gap: 6px}
   .position-time span:before {content: 'Вход '}
   .position-time small:before {content: 'Выход '}
   .position .amount .unit {display: inline}
-  .position .net,.position .gross {justify-self: end}
-  .position td.net,.position td.gross {text-align: right}
+  .position td[data-label]:nth-child(even) {text-align: right}
   .position td.MuiTableCell-root {white-space: normal}
   .panel-head h2 {font-size: 16px}
   .fee-lines,.journal-sums {font-size: 12.5px}
@@ -458,8 +446,6 @@ footer span {gap: 6px}
 @media (max-width: 1220px) {
   .bar {gap: 20px}
   .navigation .MuiTab-root {padding-inline: 9px}
-  .position-list .account .long-address {display: none}
-  .position-list .account .short-address {display: inline}
 }
 @media (max-width: 1100px) {
   .tail-summary {grid-template-columns: repeat(3, minmax(0,1fr))}
@@ -469,9 +455,8 @@ footer span {gap: 6px}
 @media (max-width: 1040px) {
   .call-metrics {grid-template-columns: repeat(2, minmax(0, 1fr))}
   .call-info {align-items: flex-start; flex-direction: column; gap: 10px}
-  .position-list .MuiTableCell-root {padding-inline: 6px}
 }
-@media (max-width: 860px) {
+@media (max-width: 980px) {
   .position .margin-value {align-items: flex-start}
   .position .margin-source {display: inline-flex}
   .position .owner .call-flag {display: inline-block; margin-top: 4px}
@@ -493,7 +478,87 @@ footer span {gap: 6px}
   .margin-observation {flex-direction: column; align-items: flex-start; gap: 8px}
   .margin-observation .margin-value {align-items: flex-start}
   .navigation .MuiTab-root {padding-inline: 4px; font-size: 11.5px}
-  .position .net {grid-column: 1 / -1}
+}
+/* Balances use live data even when a period, source or contract is selected. */
+.funds-grid {display: grid; grid-template-columns: minmax(0, 1.85fr) minmax(375px, 1fr); gap: var(--gap)}
+.funds-side {display: grid; grid-template-rows: auto 1fr; gap: var(--gap); min-width: 0}
+.funds {display: flex; flex-direction: column}
+.funds-list {flex: 1}
+.funds-list table {height: 100%}
+.funds-list .MuiTableCell-root {padding-block: 9px; padding-inline: 10px}
+.funds-list .account {display: flex; align-items: center; gap: 5px 13px; flex-wrap: wrap}
+.funds-list .account .long-address {display: none}
+.funds-list .account .short-address {display: inline}
+.funds-list .account code {font-size: 11.5px}
+.funds-list .balance-hedge {background: #131f27}
+.funds-list .balance-hedge .identity b {color: var(--mint)}
+.balance-total {background: var(--head)}
+.funds-list .balance-total td {padding-block: 14px; font-size: 15px; font-weight: 500}
+.balance-usage {display: inline-flex; gap: 10px; align-items: center; font-size: 12px; color: #c2ccdf}
+.usage-track {display: inline-block; height: 5px; width: clamp(42px,5vw,95px); background: #313749; border-radius: 6px}
+.usage-track i {display: block; height: 100%; background: var(--violet); border-radius: inherit}
+.balance-hedge .usage-track i,.hedge-funds .usage-track i {background: var(--mint)}
+.balance-total .usage-track i {background: #c6d1e4}
+.hedge-funds {padding: 16px var(--pad); background: linear-gradient(110deg,#14282b,#131c26); border-color: #284247}
+.hedge-title,.hedge-notional,.rewards>div {display: flex; align-items: center; justify-content: space-between; gap: 6px 12px; flex-wrap: wrap}
+.hedge-title h2 {display: inline-flex; align-items: center; gap: 9px}
+.hedge-title h2 svg {color: var(--mint)}
+.hedge-title .balance-usage {color: var(--mint); font-weight: 500}
+.hedge-money {display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; margin: 14px 0}
+.hedge-money small {display: block; margin-bottom: 4px; color: #bacbcf}
+.hedge-money .amount {font-size: clamp(18px,1.5vw,23px); font-weight: 500; letter-spacing: -.4px; white-space: normal}
+.hedge-money .unit {font-size: 11px; font-weight: 500}
+.hedge-notional {border-top: 1px solid #2b3f45; padding-top: 10px; font-size: 13px; color: #bacbcf}
+.hedge-notional .amount {color: var(--text); font-weight: 500}
+.rewards {border-top: 1px solid var(--border); padding: 14px var(--pad) 16px; display: grid; gap: 6px; background: #191c2d}
+.reward-total {font-size: 14px; margin-bottom: 3px}
+.reward-line {color: #b6c0d3; font-size: 12px; font-variant-numeric: tabular-nums}
+.reward-net {margin-top: 6px; padding-top: 12px; border-top: 1px solid #333950; font-size: 16px}
+.reward-net .amount {font-size: 20px; font-weight: 500}
+.reward-net .unit {font-size: 12px}
+.rewards small {font-size: 11.5px}
+.open-notional {display: inline-grid; gap: 2px}
+.open-notional .open-tokens {color: var(--muted); font-size: 12px}
+.open-notional .open-tokens .amount {font-weight: 400}
+.open-notional .amount .unit {display: inline}
+@media (max-width: 1240px) {
+  .funds-list .account {display: block}
+  .funds-list .MuiTableCell-root {padding-inline: 7px}
+}
+@media (max-width: 1080px) {
+  .funds-grid {grid-template-columns: minmax(0,1fr) 348px}
+  .funds-list .balance-usage .usage-track {display: none}
+}
+@media (max-width: 980px) {
+  .funds-grid {grid-template-columns: minmax(0,1fr)}
+  .funds-side {display: contents}
+  .hedge-funds {grid-row: 1}
+  .funds-list .account {display: flex}
+  .funds-list .balance-usage .usage-track {display: inline-block}
+  .funds-list .amount .unit {display: inline}
+  .costs {display: grid; grid-template-columns: repeat(2,minmax(0,1fr))}
+  .costs .panel-head {grid-column: 1; grid-row: 1}
+  .rewards {grid-column: 2; grid-row: 1 / 3; border-top: none; border-left: 1px solid var(--border); align-content: center; gap: 10px}
+}
+@media (max-width: 720px) {
+  .costs {display: flex}
+  .rewards {border: none; border-top: 1px solid var(--border)}
+  .funds-list .account {display: block}
+  .funds-list .balance-usage .usage-track {display: none}
+  .funds-list .amount .unit {display: block}
+  .funds-list .MuiTableCell-head {white-space: normal}
+}
+@media (max-width: 520px) {
+  .funds-list table,.funds-list tbody {display: block}
+  .funds-list thead {display: none}
+  .funds-list tr {display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; padding: 11px var(--pad); border-top: 1px solid var(--border)}
+  .funds-list .account {display: flex; justify-content: space-between}
+  .funds-list td.MuiTableCell-root {padding: 0; border: 0; text-align: left; font-size: 13px}
+  .funds-list td:first-child {grid-column: 1 / -1; font-weight: 500}
+  .funds-list td:last-child {text-align: right}
+  .funds-list td[data-label]::before {content: attr(data-label); display: block; font-size: 11px; color: var(--muted); margin-bottom: 2px}
+  .funds-list .amount .unit {display: inline}
+  .hedge-money {margin-block: 12px}
 }
 @media (prefers-reduced-motion: reduce) {
   .spinning {animation: none}

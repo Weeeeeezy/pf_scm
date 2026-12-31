@@ -1,19 +1,39 @@
-# Только публичные торговые адреса. Секреты и .env не используются.
+# Публичные торговые адреса, настройки сверки и суммы наград. Секреты и .env не используются.
 network = "mainnet"
 # Включая повторные попытки IOC. Совпадения по времени и объёму — оценка.
 match_seconds = 30
 refresh_seconds = 60
 
-# За каждым коллером закреплены только его тейлеры. Для сверки Tail Vol.
-# учитываем внешний адрес unknown только у sema_main.
+# Текущая группа. Внешний адрес unknown участвует только в сверке Tail Vol.
 [[call_groups]]
 leader = "sema_main"
-followers = ["raf_mobile", "nika_1", "sema_lobster_mob"]
+followers = ["raf_mobile", "nika_1", "sema_lobster_mob", "suren", "raf_safari", "sema_twink_old", "nika_2", "raph_chrome"]
 observers = ["unknown"]
 
-[[call_groups]]
+# С первого входа sema_main в PUMP вся прежняя группа стала его тейлерами.
+[[call_history]]
 leader = "suren"
 followers = ["raf_safari", "sema_twink_old", "nika_2"]
+until = 2026-12-29T16:53:24.584Z
+
+# Выплаты одного колла объединяются в amounts_usd. start — время открытия коллера в UTC.
+[[call_rewards]]
+leader = "sema_main"
+coin = "SOL"
+start = 2026-12-27T18:11:49.182Z
+amounts_usd = [13.5, 130]
+
+[[call_rewards]]
+leader = "suren"
+coin = "SOL"
+start = 2026-12-28T04:07:50.860Z
+amounts_usd = [9]
+
+[[call_rewards]]
+leader = "sema_main"
+coin = "PUMP"
+start = 2026-12-29T16:53:24.584Z
+amounts_usd = [209]
 
 [hedge]
 name = "Hyper"
@@ -22,11 +42,6 @@ address = "0xAA0D40c49b9de8dd6923488Cb54896A7591CA2F6"
 [[sources]]
 name = "sema_main"
 address = "0x527C69c4aA38E2ADdAeB4000D7F5fe18bBDC771b"
-
-[[sources]]
-name = "raf_anty"
-exclude_from_calls = true
-address = "0x4eA9b1823EC34E92E1A549A939fEF4b71FD8dD76"
 
 [[sources]]
 name = "nika_1"
@@ -55,6 +70,16 @@ address = "0x087c594c4BD62fd175e2749ba8F42007706D49d0"
 [[sources]]
 name = "nika_2"
 address = "0xf833eaa2481dD437084805e6e84efaDe4FEd377E"
+
+[[sources]]
+name = "raph_chrome"
+address = "0xF39D4589b52fAd026366e3aE5D8EE244D80Ce852"
+
+# Hyper и первые девять источников получают WebSocket. Этот счёт опрашивается через REST.
+[[sources]]
+name = "raf_anty"
+exclude_from_calls = true
+address = "0x4eA9b1823EC34E92E1A549A939fEF4b71FD8dD76"
 
 # Внешние адреса используются только при сверке коллов.
 [[call_observers]]

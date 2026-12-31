@@ -1,4 +1,6 @@
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 import re
 import tomllib
@@ -24,6 +26,21 @@ class CallGroup:
 
 
 @dataclass(frozen=True)
+class ArchivedGroup:
+    leader: str
+    followers: tuple[str, ...]
+    until: int  # First millisecond of the new assignment, UTC.
+
+
+@dataclass(frozen=True)
+class CallReward:
+    leader: str
+    coin: str
+    start: int  # Opening of this caller's position, in UTC milliseconds.
+    amounts_usd: tuple[Decimal, ...]
+
+
+@dataclass(frozen=True)
 class Config:
     network: str
     wallets: tuple[Wallet, ...]  # hedge first
@@ -32,8 +49,14 @@ class Config:
     call_leader: str | None = None
     observers: tuple[Wallet, ...] = ()  # Never take part in PnL, hedging or live positions.
     call_groups: tuple[CallGroup, ...] = ()
+    call_history: tuple[ArchivedGroup, ...] = ()
+    call_rewards: tuple[CallReward, ...] = ()
 
     def __post_init__(self):
+        if self.call_history:
+            self._validate_history()
+        if self.call_rewards:
+            self._validate_rewards()
         if not self.call_groups:
             return
         if self.call_leader is not None:
@@ -55,6 +78,35 @@ class Config:
         if observers:
             raise ValueError("Укажите группу для внешних счетов " + ", ".join(sorted(observers)))
 
+    def _validate_history(self):
+        # A previous leader and their followers now belong to current groups as followers.
+        eligible = {name for group in self.groups for name in group["followers"]}
+        for group in self.call_history:
+            if type(group.until) is not int or group.until <= 0:
+                raise ValueError("Для архивной группы укажите дату перехода.")
+            for name in (group.leader, *group.followers):
+                if name not in eligible:
+                    raise ValueError(f"{name} должен быть текущим тейлером и встречаться в архиве один раз.")
+                eligible.remove(name)
+
+    def _validate_rewards(self):
+        active = {group["leader"] for group in self.groups}
+        archived = {group.leader: group.until for group in self.call_history}
+        seen = set()
+        for reward in self.call_rewards:
+            if type(reward.start) is not int or reward.start <= 0:
+                raise ValueError("Укажите дату открытия позиции в [[call_rewards]].")
+            if reward.leader not in active and reward.start >= archived.get(reward.leader, 0):
+                raise ValueError(f"{reward.leader} не был коллером на дату награды в [[call_rewards]].")
+            if not reward.coin or not reward.coin.isprintable() or any(ch.isspace() for ch in reward.coin):
+                raise ValueError("Укажите тикер без пробелов в [[call_rewards]].")
+            if not reward.amounts_usd or any(not x.is_finite() or x <= 0 for x in reward.amounts_usd):
+                raise ValueError("В amounts_usd нужны положительные суммы наград.")
+            key = reward.leader, reward.coin, reward.start
+            if key in seen:
+                raise ValueError("Повтор колла в [[call_rewards]]. Объедините его выплаты в одном amounts_usd.")
+            seen.add(key)
+
     @property
     def groups(self):
         """One JSON representation for explicit groups and old single-leader configs."""
@@ -65,6 +117,17 @@ class Config:
             groups = (CallGroup(self.call_leader, followers, tuple(self.observer_addresses)),)
         return [dict(leader=g.leader, followers=list(g.followers), observers=list(g.observers))
                 for g in groups]
+
+    @property
+    def history(self):
+        return [dict(leader=g.leader, followers=list(g.followers), until=g.until, observers=[])
+                for g in self.call_history]
+
+    @property
+    def rewards(self):
+        # Match the JSON representation in the cached book without converting through float.
+        return [dict(leader=r.leader, coin=r.coin, start=r.start, amountsUsd=list(map(str, r.amounts_usd)))
+                for r in self.call_rewards]
 
     @property
     def observer_addresses(self):
@@ -109,6 +172,42 @@ def _call_groups(raw):
     return tuple(groups)
 
 
+def _utc_ms(value, field):
+    if not isinstance(value, datetime) or value.tzinfo is None or value.microsecond % 1000:
+        raise ValueError(f"Для {field} укажите время с часовым поясом до миллисекунд, например 2026-12-29T16:53:24.584Z.")
+    delta = value - datetime(1970, 1, 1, tzinfo=timezone.utc)
+    return delta // timedelta(milliseconds=1)
+
+
+def _call_history(raw):
+    if not isinstance(raw, list):
+        raise ValueError("Ожидается список [[call_history]].")
+    history = []
+    for row in raw:
+        if (not isinstance(row, dict) or set(row) != {"leader", "followers", "until"}
+                or not isinstance(row["leader"], str) or not isinstance(row["followers"], list)
+                or not all(isinstance(name, str) for name in row["followers"])):
+            raise ValueError("В [[call_history]] укажите leader, followers и until.")
+        history.append(ArchivedGroup(row["leader"], tuple(row["followers"]), _utc_ms(row["until"], "until")))
+    return tuple(history)
+
+
+def _call_rewards(raw):
+    if not isinstance(raw, list):
+        raise ValueError("Ожидается список [[call_rewards]].")
+    rewards = []
+    for row in raw:
+        if (not isinstance(row, dict) or set(row) != {"leader", "coin", "start", "amounts_usd"}
+                or not isinstance(row["leader"], str) or not isinstance(row["coin"], str)):
+            raise ValueError("В [[call_rewards]] укажите leader, coin, start и amounts_usd.")
+        values = row["amounts_usd"]
+        if not isinstance(values, list) or not all(type(x) in (int, Decimal) for x in values):
+            raise ValueError("В amounts_usd ожидается список чисел.")
+        rewards.append(CallReward(row["leader"], row["coin"], _utc_ms(row["start"], "start"),
+                                  tuple(Decimal(x) for x in values)))
+    return tuple(rewards)
+
+
 def _wallet(row, role):
     fields = {"address", "name"}
     allowed = fields | {"exclude_from_calls"} if role == "source" else fields
@@ -145,7 +244,7 @@ def _accounts(raw):
 
 def load_config(path=ROOT / "config.toml"):
     with Path(path).open("rb") as f:
-        raw = tomllib.load(f)
+        raw = tomllib.load(f, parse_float=Decimal)
     if raw.get("network") not in ("mainnet", "testnet"):
         raise ValueError("Укажи сеть mainnet или testnet.")
     wallets, observers = _accounts(raw)
@@ -161,4 +260,6 @@ def load_config(path=ROOT / "config.toml"):
     if observers and not (leader or groups):
         raise ValueError("Для сверки с внешними адресами укажите коллера.")
     return Config(network=raw["network"], wallets=wallets, match_seconds=match, refresh_seconds=refresh,
-                  call_leader=leader, observers=observers, call_groups=groups)
+                  call_leader=leader, observers=observers, call_groups=groups,
+                  call_history=_call_history(raw.get("call_history", [])),
+                  call_rewards=_call_rewards(raw.get("call_rewards", [])))

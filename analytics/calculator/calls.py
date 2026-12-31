@@ -38,7 +38,7 @@ def totals(rows):
                 margin=None if missing else observed + calculated)
 
 
-def matched_entries(cycles, leader, windows, accounts, coin, since, until):
+def matched_entries(cycles, leader, windows, accounts, coin, since, until, joined=None):
     rows = []
     for cycle in cycles:
         name = cycle["source"]
@@ -48,6 +48,8 @@ def matched_entries(cycles, leader, windows, accounts, coin, since, until):
         for leg in cycle["legs"]:
             t = leg["time"]
             if leg["wallet"] != name or not during(t, since, until):
+                continue
+            if joined and t < joined.get(name, 0):
                 continue
             qty, start = D(leg["qty"]), D(leg["start"])
             if qty * start < 0:
@@ -93,21 +95,34 @@ def call_report(book, source=None, coin=None, since=None, until=None):
     if not book.get("callGroups"):
         return None
     groups, rows = [], []
-    for group in book["callGroups"]:
-        # Assignments are disjoint. Never use another leader's overlapping window.
+    history = book.get("callHistory", [])
+    joined = {name: g["until"] for g in history for name in (g["leader"], *g["followers"])}
+    for group in book["callGroups"] + history:
+        # Membership changes at the time of each fill, including additions.
+        cutoff = group.get("until")
+        end = until
+        if cutoff is not None:
+            if since is not None and since >= cutoff:
+                continue
+            end = cutoff if until is None else min(until, cutoff)
         leader = group["leader"]
         windows = leader_windows(book, leader)
-        names = {name for name in group["followers"] if not source or name == source}
-        entries = matched_entries(book["cycles"], leader, windows, names, coin, since, until)
+        followers = [name for name in group["followers"]
+                     if cutoff is not None or end is None or joined.get(name, 0) < end]
+        names = {name for name in followers if not source or name == source}
+        entries = matched_entries(book["cycles"], leader, windows, names, coin, since, end,
+                                  joined if cutoff is None else None)
+        if cutoff is not None and not entries:
+            continue
         comparison = None
         if group["observers"] and not source:
             comparison = compare_tail(book, group, windows, entries, coin, since, until)
-        groups.append(dict(**group, wallets=by_account(entries, names),
+        groups.append(dict(group, followers=followers, wallets=by_account(entries, names),
                            comparison=comparison, **totals(entries)))
         rows.extend(entries)
     rows.sort(key=lambda r: (r["time"], r["id"]), reverse=True)
     # Keep the original single-leader API without combining unrelated Tail Vol. comparisons.
-    single = groups[0] if len(groups) == 1 else None
+    single = groups[0] if len(book["callGroups"]) == 1 else None
     return dict(leader=single["leader"] if single else None, excluded=book["callExcluded"],
                 comparison=single["comparison"] if single else None, groups=groups,
                 rows=rows, wallets=by_account(rows), **totals(rows))
@@ -121,6 +136,8 @@ def call_portfolio(book, calls, by_id):
     """
     if not calls:
         return None
+    # Rows are newest first. The earliest qualifying fill in the selection owns
+    # the whole position's fees and PnL, even if a later addition changed groups.
     leaders = {r["position"]: r["leader"] for r in calls["rows"]}
     for uid, detail in by_id.items():
         detail["called"] = uid in leaders

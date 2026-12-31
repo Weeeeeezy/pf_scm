@@ -1,12 +1,52 @@
 import { useState } from 'react';
-import { Alert, Drawer, IconButton, Tab, Tabs, TableCell as Cell, TableRow as Row } from '@mui/material';
+import { Alert, AlertTitle, Drawer, IconButton, Tab, Tabs, TableCell as Cell, TableRow as Row } from '@mui/material';
 import { MoveRight, X } from 'lucide-react';
 import { Account, Amount, GridTable, Quantity } from '../parts.jsx';
 import { Fills, Time } from '../fills.jsx';
 import { MarginAfter } from '../margin.jsx';
 import { number, stamp } from '../format.js';
-import { Direction, PositionState } from './state.jsx';
-import { lastIncrease } from './view.js';
+import { Direction, OpenSize, PositionState } from './state.jsx';
+import { lastIncrease, lateCloseQty, lateEntries, pairLabel, reconciliation } from './view.js';
+
+function Reconciliation({ cycle, review }) {
+  const { received, forwarded, peers, trades } = review;
+  const previous = cycle.previousCorrection;
+  const quantity = value => <Quantity value={value} coin={cycle.coin} />;
+  return <Alert severity="info">
+    <AlertTitle>Ручная сверка после сбоя</AlertTitle>
+    {cycle.status === 'RECONCILED' && 'Весь объём учтён. '}
+    {cycle.status === 'PARTIAL' && 'Часть объёма осталась без хеджа. '}
+    Хедж восстановили за пределами окна сопоставления.
+    {received > 0 && <div><b>Перенос хеджа.</b> Из предыдущей позиции {cycle.source} сохранили долю {quantity(received)}.</div>}
+    {previous && <div><b>Корректировка предыдущей позиции.</b>{' '}
+      Hyper {+previous.qty < 0 ? 'продал' : 'купил'} {quantity(Math.abs(+previous.qty))} по цене{' '}
+      <Amount value={previous.price} digits={10} /> · {stamp(previous.time)} UTC.
+      Исполнение и комиссия учтены в предыдущей позиции.</div>}
+    {forwarded > 0 && <div><b>Перенос хеджа.</b> В следующую позицию {cycle.source} перенесли долю {quantity(forwarded)}.</div>}
+    {peers.map(([peer, qty]) => <div key={peer}><b>Взаимозачёт.</b> Встречные объёмы {cycle.source} и {peer} покрыли {quantity(qty)}.</div>)}
+    {(received > 0 || forwarded > 0 || peers.length > 0) && <div>Это расчётные операции. Они не добавляют сделок, оборота или комиссий на Hyper.</div>}
+    {trades.map((pair, i) => <div key={i}><b>Исполнение на Hyper.</b>{' '}
+      {pair.side === 'buy' ? 'Продажа' : 'Покупка'} {quantity(pair.qty)} по цене <Amount value={pair.hedgePx} digits={10} />{' '}
+      для выравнивания остатка · {stamp(pair.hedgeTime)} UTC.</div>)}
+  </Alert>;
+}
+
+function Offsets({ cycle }) {
+  const manual = cycle.offsets.some(offset => offset.manual);
+  const columns = manual
+    ? ['Время UTC', 'Операция', 'Счёт', '>Объём', '>Цена расчёта']
+    : ['Время UTC', 'Встречный счёт', '>Взаимозачёт', '>Цена расчёта'];
+  return <GridTable title={manual ? 'Распределение хеджа' : 'Взаимозачёт'} columns={columns}>
+    {cycle.offsets.map((o, i) => <Row key={i}>
+      <Cell><Time value={o.time} /></Cell>
+      {manual && <Cell>{o.carry ? 'Перенос хеджа' : 'Взаимозачёт'}
+        {o.manual && <small className="share caution">Ручная сверка</small>}</Cell>}
+      <Cell><Account name={o.peer} /></Cell>
+      <Cell align="right"><Quantity value={Math.abs(+o.qty)} coin={cycle.coin} /></Cell>
+      <Cell align="right"><Amount value={o.price} digits={10} /></Cell>
+    </Row>)}
+  </GridTable>;
+}
 
 function Pairs({ cycle }) {
   return <GridTable title="Сопоставления" columns={['Время входа / выхода', '>Объём Pump.fun',
@@ -20,7 +60,7 @@ function Pairs({ cycle }) {
       <Cell align="right"><Amount value={p.hedgePx} digits={10} /></Cell>
       <Cell align="right"><Time value={p.hedgeTime} /></Cell>
       <Cell align="right"><Amount value={p.lag / 1000} digits={3} unit="с" />
-        {p.late && <small className="share caution">{p.manual ? 'Связано вручную · вне окна' : 'Вне окна'}</small>}</Cell>
+        {p.late && <small className="share caution">{pairLabel(p)}</small>}</Cell>
     </Row>)}
   </GridTable>;
 }
@@ -29,6 +69,9 @@ export function Details({ cycle: c, hedge, close }) {
   const [view, setView] = useState(c.pairs.length ? 'pairs' : 'fills');
   const last = lastIncrease(c);
   const paired = view === 'pairs' && c.pairs.length > 0;
+  const review = reconciliation(c);
+  const entry = lateEntries(c);
+  const exitQty = lateCloseQty(c);
   return <Drawer anchor="right" open onClose={close} className="details"
     slotProps={{ paper: { role: 'dialog', 'aria-label': 'Детали позиции' } }}>
     <div className="detail-title">
@@ -42,6 +85,10 @@ export function Details({ cycle: c, hedge, close }) {
         {c.sourceEnd != null && <span>Выход источника · {stamp(c.sourceEnd, true)} UTC</span>}
         {c.end != null && c.end !== c.sourceEnd && <span>Закрытие пары · {stamp(c.end, true)} UTC</span>}
       </div>
+      {c.status !== 'UNASSIGNED' && <div className="detail-metrics detail-sizes">
+        <div><small>Открыто сейчас по цене оценки</small><OpenSize cycle={c} /></div>
+        <div><small>Объём входа с доборами</small><Quantity value={c.size} coin={c.coin} /></div>
+      </div>}
       {c.sourceEnd && !c.end && <Alert severity="warning">
         Источник закрыл позицию. В сопоставленных исполнениях остался хедж{' '}
         <Quantity value={c.positions[c.coin]} coin={c.coin} signed />.
@@ -51,24 +98,25 @@ export function Details({ cycle: c, hedge, close }) {
         <Account name={c.source} role={c.source === hedge ? 'Хедж' : 'Pump.fun'} full />
         {c.pairs.length > 0 && <><MoveRight size={20} className="subtle" /><Account name={hedge} role="Хедж" full /></>}
       </div>
-      {+c.lateQty > 0 && <Alert severity="warning">
+      {review && <Reconciliation cycle={c} review={review} />}
+      {entry && <Alert severity="warning">
+        <AlertTitle>Поздний вход</AlertTitle>
+        Hyper покрыл <Quantity value={entry.qty} coin={c.coin} /> за пределами окна сопоставления.
+        Максимальная задержка · <Amount value={entry.lag / 1000} digits={3} unit="с" />.
+        Исполнения и комиссии учтены.
+      </Alert>}
+      {+exitQty > 0 && <Alert severity="warning">
+        <AlertTitle>Поздний выход</AlertTitle>
         Hyper закрыл остаток за пределами окна сопоставления. На эту позицию приходится{' '}
-        <Quantity value={c.lateQty} coin={c.coin} /> по ранее открытому хеджу. Затраты вошли в общий итог.
-        Позиция исключена из своевременных зеркал.
+        <Quantity value={exitQty} coin={c.coin} /> по ранее открытому хеджу. Затраты вошли в общий итог.
       </Alert>}
       {c.estimated && <Alert severity="info">
         Результат по адресу расчётный. {c.shared && 'Объём и комиссия общего исполнения Hyper поделены пропорционально. '}
-        {c.offset && 'Встречные объёмы учтены по цене более позднего исполнения Pump.fun. '}
+        {c.offset && !review && 'Встречные объёмы учтены по цене более позднего исполнения Pump.fun. '}
         {!c.shared && !c.offset && !+c.lateQty && 'Общий фандинг распределён по открытым объёмам. '}
         В истории сохранены исходные записи биржи.
       </Alert>}
-      {c.offsets.length > 0 && <GridTable title="Взаимозачёт" columns={['Время UTC', 'Встречный счёт', '>Взаимозачёт', '>Цена расчёта']}>
-        {c.offsets.map((o, i) => <Row key={i}>
-          <Cell><Time value={o.time} /></Cell><Cell><Account name={o.peer} /></Cell>
-          <Cell align="right"><Quantity value={Math.abs(+o.qty)} coin={c.coin} /></Cell>
-          <Cell align="right"><Amount value={o.price} digits={10} /></Cell>
-        </Row>)}
-      </GridTable>}
+      {c.offsets.length > 0 && <Offsets cycle={c} />}
       {last && <div className="margin-observation">
         <div>
           <b>Маржа позиции после последнего входа или добора</b>

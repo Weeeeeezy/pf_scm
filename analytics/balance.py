@@ -6,6 +6,12 @@ from .events import ZERO, number
 MAX_SKEW_MS = 5000
 
 
+def position_margin(positions):
+    """Only collateral for open positions, excluding holds for pending orders."""
+    used = [p.get("marginUsed") for p in positions.values()]
+    return None if None in used else sum(map(number, used), ZERO)
+
+
 def _hedge_liquidation(hedge):
     # Both prices must be from the same Hyper snapshot, even if a source tick is newer.
     mark = number(hedge["mark"])
@@ -55,13 +61,15 @@ def compare(cfg, snapshots, fresh, *, hedge_fresh=False):
             continue
         stamp, positions = snapshots[wallet.name]
         stamps.append(stamp)
+        used = position_margin(positions)
+        if used is None:
+            margins[wallet.hedge] = None
+        elif margins[wallet.hedge] is not None:
+            margins[wallet.hedge] += used
         for coin, position in positions.items():
-            contracts[coin].append(dict(wallet=wallet.name, hedge=wallet.hedge, time=stamp, **position))
-            used = position.get("marginUsed")
-            if used is None:
-                margins[wallet.hedge] = None
-            elif margins[wallet.hedge] is not None:
-                margins[wallet.hedge] += number(used)
+            notional = abs(number(position["size"])) * number(position["mark"])
+            contracts[coin].append(dict(wallet=wallet.name, hedge=wallet.hedge, time=stamp,
+                                        notionalUsd=notional, **position))
 
     complete = len(stamps) == len(cfg.wallets)
     valid = bool(fresh and complete and max(stamps) - min(stamps) <= MAX_SKEW_MS)

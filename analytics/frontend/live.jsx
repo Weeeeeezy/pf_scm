@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Alert, Paper, Tooltip } from '@mui/material';
 import { ChevronDown, ChevronUp, CircleCheck, CircleAlert, Radio } from 'lucide-react';
-import { Account, Amount, Quantity } from './parts.jsx';
+import { Account, Amount, Quantity, Usd } from './parts.jsx';
 import { leverageLabel, liquidationLabel, stamp } from './format.js';
 import { Session } from './session.jsx';
 
@@ -57,8 +57,9 @@ function Contract({ row }) {
       {row.legs.map(leg => <div key={leg.wallet} className="live-leg">
         <Account name={leg.wallet} full role={leg.hedge ? 'Хедж' : 'Pump.fun'} />
         <span><small>Позиция</small><Quantity value={leg.size} coin={row.coin} signed /></span>
+        <span><small>Стоимость позиции</small><Usd value={leg.notionalUsd} /></span>
         <span><small>Плечо и режим</small>{leverageLabel(leg.leverage)} · {leg.mode || '—'}</span>
-        <span><small>Занято</small><Amount value={leg.marginUsed} /></span>
+        <span><small>Занятая маржа</small><Amount value={leg.marginUsed} /></span>
       </div>)}
     </div>}
   </div>;

@@ -5,6 +5,7 @@ from .accounting import compare_closed, margin, portfolio, summary, total, walle
 from .calls import call_portfolio, call_report
 from .history import KINDS, during, ledger
 from .positions import average_lag, contracts, detail, pnl_curve
+from .rewards import reward_report
 
 __all__ = ["report", "ledger", "margin", "total"]
 
@@ -38,10 +39,13 @@ def report(book, source=None, coin=None, since=None, until=None):
     by_id = {c["id"]: c for c in details}
     calls = call_report(book, source, coin, since, until)
     call_positions = call_portfolio(book, calls, by_id)
+    overall = portfolio(cycles, book, by_id, bool(missing))
+    alerts = report_alerts(book, details)
+    rewards = reward_report(book, overall["net"], alerts, source, coin, since, until)
     ended = sorted((c for c in details if c["end"] is not None), key=lambda x: x["end"])
     return dict(
         asof=book["asof"], network=book["network"], window=book["window"],
-        alerts=report_alerts(book, details), contracts=contracts(cycles, book),
+        alerts=alerts, rewards=rewards, contracts=contracts(cycles, book),
         comparison=[] if narrowed else compare_closed(book, coin),
         addresses={w["name"]: w["address"] for w in book["wallets"]} | book.get("observerAddresses", {}),
         sources=[w["name"] for w in book["wallets"] if not w["hedge"]],
@@ -49,7 +53,7 @@ def report(book, source=None, coin=None, since=None, until=None):
         hedge=book["hedge"], marks=book["marks"], calls=calls, callPositions=call_positions,
         wallets=wallet_totals(book, cycles, source, missing), cycles=details[::-1],
         curve=pnl_curve(ended), mirrorCurve=pnl_curve(c for c in ended if c["status"] == "MATCHED"),
-        all=portfolio(cycles, book, by_id, bool(missing)), mirrored=portfolio(matched, book, by_id),
+        all=overall, mirrored=portfolio(matched, book, by_id),
         closed=summary(closed, book), opened=summary(opened, book), other=portfolio(other, book, by_id),
         coverage=100 * D(len(matched)) / source_count if source_count else None,
         latency=average_lag(matched),

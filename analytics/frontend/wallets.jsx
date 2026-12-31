@@ -1,48 +1,70 @@
-import { Paper, TableCell as Cell, TableRow as Row } from '@mui/material';
-import { Account, Amount, Empty, GridTable, PanelHead, Quantity } from './parts.jsx';
+import { Paper, TableCell as Cell, TableRow as Row, Tooltip } from '@mui/material';
+import { ShieldCheck } from 'lucide-react';
+import { Account, Amount, GridTable, PanelHead, Usd } from './parts.jsx';
+import { number, stamp } from './format.js';
+import { usedPercent, walletView } from './balances.js';
 
-export function Wallets({ data }) {
-  const open = data.wallets.flatMap(w => Object.entries(w.positions).map(([coin, qty]) => ({ name: w.name, coin, qty })));
-  return <>
-    <Paper className="panel" variant="outlined">
-      <PanelHead title="По счетам" count={data.wallets.length}><small>С учётом открытых позиций</small></PanelHead>
-      <GridTable title="Итоги по счетам" className="wallet-list" columns={['Счёт и адрес', '>Исполнений',
-        '>Оборот', '>Комиссии', '>Из них builder', '>Фандинг', '>До затрат', '>Чистый PnL']}>
-        {data.wallets.map(w => <Row key={w.address}>
-          <Cell><Account name={w.name} full role={w.hedge ? 'Хедж' : 'Pump.fun'} /></Cell>
-          <Cell align="right" data-label="Исполнений">{w.count}</Cell>
-          <Cell align="right" data-label="Оборот"><Amount value={w.volume} digits={2} min={2} /></Cell>
-          <Cell align="right" data-label="Комиссии"><Amount value={w.fees} /></Cell>
-          <Cell align="right" data-label="Из них builder"><Amount value={w.builder} /></Cell>
-          <Cell align="right" data-label="Фандинг"><Amount value={w.funding} signed digits={8} /></Cell>
-          <Cell align="right" data-label="До затрат"><Amount value={w.gross} signed /></Cell>
-          <Cell align="right" data-label="Чистый PnL"><Amount value={w.net} signed /></Cell>
-        </Row>)}
+function Funds({ value }) {
+  return <Amount value={value} digits={2} min={2} />;
+}
+
+function Usage({ account }) {
+  const ratio = usedPercent(account.balance, account.margin);
+  if (ratio == null) return <span className="subtle">—</span>;
+  return <span className="balance-usage">
+    <span className="usage-track" aria-hidden="true"><i style={{ width: Math.min(100, ratio) + '%' }} /></span>
+    {number(ratio, 1)}%
+  </span>;
+}
+
+function HedgeCard({ account, notional }) {
+  return <Paper variant="outlined" className="panel hedge-funds">
+    <div className="hedge-title">
+      <h2><ShieldCheck size={19} />Хедж на {account.name}</h2>
+      <Usage account={account} />
+    </div>
+    <div className="hedge-money">
+      <div><small>Весь баланс</small><Funds value={account.balance} /></div>
+      <div><small>Маржа в хедже</small><Funds value={account.margin} /></div>
+    </div>
+    <div className="hedge-notional">
+      <span>Стоимость открытых позиций</span><Usd value={notional} />
+    </div>
+  </Paper>;
+}
+
+function BalanceRow({ account, total = false }) {
+  return <Row className={total ? 'balance-total' : account.hedge ? 'balance-hedge' : ''}>
+    <Cell>{total ? 'Итого' : <Account name={account.name} />}</Cell>
+    <Cell align="right" data-label="Баланс"><Funds value={account.balance} /></Cell>
+    <Cell align="right" data-label="Маржа"><Funds value={account.margin} /></Cell>
+    <Cell align="right" data-label="Занято"><Usage account={account} /></Cell>
+  </Row>;
+}
+
+const timeLabel = time => time ? stamp(time).slice(-8) : '—';
+
+export function Wallets({ live, sources, hedge, children }) {
+  const { rows, total, hyper, notional, balanceTime, marginTime } = walletView(live, sources, hedge);
+  return <div className="funds-grid">
+    <Paper className="panel funds" variant="outlined">
+      <PanelHead title="Балансы счетов" count={rows.length}>
+        <Tooltip title="Время самого раннего снимка по всем счетам. Фильтры отчёта на балансы и текущую маржу не влияют.">
+          <small>Баланс · {timeLabel(balanceTime)} &nbsp; Маржа · {timeLabel(marginTime)} UTC</small>
+        </Tooltip>
+      </PanelHead>
+      <GridTable title="Балансы и занятая маржа" className="funds-list"
+        columns={['Счёт и адрес', '>Баланс', '>Маржа в позициях', '>Доля баланса']}>
+        {rows.map(account => <BalanceRow key={account.name} account={account} />)}
+        <BalanceRow account={total} total />
       </GridTable>
+      {(total.balance == null || total.margin == null) && <div className="ticker-note">
+        Прочерк означает, что свежих данных пока нет. Итог по каждой колонке появится, когда данные будут по всем счетам.
+      </div>}
     </Paper>
-    {!!data.comparison?.length && <Paper className="panel" variant="outlined">
-      <PanelHead title="Сверка закрытых контрактов"><small>Только при нулевом остатке на каждом счёте</small></PanelHead>
-      <GridTable title="Сверка закрытых контрактов" columns={['Контракт', '>Исполнений',
-        '>PnL по сделкам', '>По полю closedPnl', '>Разница']}>
-        {data.comparison.map(row => <Row key={row.coin}>
-          <Cell><b>{row.coin}</b></Cell><Cell align="right">{row.count}</Cell>
-          <Cell align="right"><Amount value={row.tradeNet} signed /></Cell>
-          <Cell align="right"><Amount value={row.closedNet} signed /></Cell>
-          <Cell align="right"><Amount value={row.difference} signed digits={8} /></Cell>
-        </Row>)}
-      </GridTable>
-      <div className="ticker-note">В обоих расчётах учтены комиссии и фандинг. Основной итог берём по ценам исполнений.
-        На сумму closedPnl может влиять округление средней цены входа.</div>
-    </Paper>}
-    <Paper className="panel" variant="outlined">
-      <PanelHead title="Остатки по выбранным позициям"><small>Единая цена для обеих сторон</small></PanelHead>
-      {open.length ? <GridTable title="Открытые остатки" columns={['Счёт и адрес', '>Остаток', '>Цена оценки']}>
-        {open.map(r => <Row key={r.name + '/' + r.coin}>
-          <Cell><Account name={r.name} /></Cell>
-          <Cell align="right"><Quantity value={r.qty} coin={r.coin} signed /></Cell>
-          <Cell align="right"><Amount value={data.marks[r.coin]} digits={10} /></Cell>
-        </Row>)}
-      </GridTable> : <Empty>Открытых позиций нет</Empty>}
-    </Paper>
-  </>;
+    <div className="funds-side">
+      <HedgeCard account={hyper} notional={notional} />
+      {children}
+    </div>
+  </div>;
 }

@@ -17,6 +17,13 @@ refresh_seconds = 60
 # leader = "Pump3"
 # followers = ["Pump4"]
 
+# Один блок на колл. Укажите точное время открытия коллера в UTC и все выплаты в USD.
+# [[call_rewards]]
+# leader = "Pump1"
+# coin = "SOL"
+# start = 2026-12-27T18:11:49.182Z
+# amounts_usd = [12.5, 3]
+
 [hedge]
 name = "Hyper"
 address = ""

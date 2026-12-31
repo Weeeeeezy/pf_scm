@@ -19,7 +19,9 @@
 | Позиции сейчас, ликвидация, граница запуска | [live.py](live.py), [balance.py](balance.py), [session.py](session.py) | [снимки](tests/test_live.py), [сверка с запуска](tests/test_netting.py) |
 | Плечо, маржа, сортировка и пробелы истории | [снимки в БД](database/positions.py), [подготовка журнала](matcher/journal.py), [маржа](margins.py) | [маржа](tests/test_margin_history.py), [журнал](tests/test_journal.py) |
 | Общий хедж, зачёт, распределение объёмов и выплат | [netting.py](matcher/netting.py), [allocation.py](matcher/allocation.py) | [сценарии хеджа](tests/test_netting.py) |
+| Поздние входы с нуля | [late_entries.py](matcher/late_entries.py) после обычных связей и зачёта, до проверки поздних закрытий | [NEAR, ZEC и неоднозначные случаи](tests/test_late_entries.py) |
 | Поздние и ручные закрытия | [ключи связей](database/links.py), [проверка и распределение](matcher/late_closes.py) | [ручные связи](tests/test_manual_closes.py) |
+| Перенос хеджа, взаимозачёт выходов и корректировка остатка | [сохранение пар](database/links.py), [сверка](matcher/reconciliation.py) | [пересчёт](tests/test_reconciliation.py), [проверка связей](tests/test_reconciliation_validation.py) |
 | PnL, расходы, счета и детализация | [accounting.py](calculator/accounting.py), [positions.py](calculator/positions.py) | [прибыли и убытки](tests/test_losses.py), [реальные исполнения](tests/test_analytics.py) |
 | Входы по коллам, итоги позиций и Tail Vol. | [calls.py](calculator/calls.py) | [входы](tests/test_calls.py), [сверка](tests/test_call_comparison.py), [группы](tests/test_call_groups.py) |
 | Фильтры отдельных событий, страницы и CSV | [history.py](calculator/history.py), [снимки маржи](database/positions.py) | [история](tests/test_history.py) |
@@ -30,20 +32,22 @@
 - REST подтверждает запись `_streamed` по ключу `wallet, time, coin, tid, oid, side`. Несколько исполнений одного ордера допустимы. Ключ снимка маржи — `wallet, coin, time, dex`.
 - Финансовые вычисления используют `Decimal`. При делении исполнения сохраняйте точный остаток. `check_allocations` проверяет объёмы, комиссии, фандинг и взаимозачёты перед публикацией. Отсутствующее значение и ноль различаются.
 - `database.link_close(path, cfg, source, coin, source_tid, hedge_tid)` записывает одну пару свободных встречных исполнений одинакового объёма. Выход источника должен быть полным, исполнение Hyper должно закрыть остаток его доли. Автоматические связи имеют приоритет. Каждый пересчёт заново проверяет ручные пары.
+- Для нескольких позиций после сбоя есть `database.reconcile(path, cfg, coin, hedge_tid, offsets)`. В `offsets` передаются пары `((имя, tid), (имя, tid))` от раннего выхода к повторному входу или встречному выходу. Записи в `reconciliation_offsets` привязаны к полным ключам исполнений. Вся группа проверяется до применения. Единственный остаток должен точно соответствовать встречному исполнению Hyper. Повторный вызов с теми же парами безопасен. См. [взаимозачёт выходов](tests/test_reconciliation.py) и [перезаход меньшего размера](tests/test_reentry.py). Во втором случае нужны все части одного закрывающего ордера в одну миллисекунду. Распределите пары так, чтобы остаток был у одного исполнения выхода. У новой позиции `previousCorrection` даёт только ссылочные данные, в суммы входит реальная сделка старой позиции.
+- У полностью сверенной позиции `status=RECONCILED`, у расчётного переноса `offsets[].carry=true`, у реального исполнения для выравнивания `pairs[].reconciliation=true`. Последующие доборы и выходы сопоставляются обычным способом. При частичном покрытии новой сделки сохраняется признак `reconciled` наряду со статусом `PARTIAL`.
 
 ## Запросы панели
 
 Время задаётся в миллисекундах UTC, интервал `[since, until)`. В [server.py](server.py) три локальных маршрута.
 
-- `GET /api/status` возвращает состояние сборщика, `asof` и `live`. Для поиска расхождения проверьте `live.fresh` и `live.rows[].delta`. Расстояние до ликвидации находится в `hedgeLiquidation.distancePct`, когда доступна цена.
-- `GET /api/report` принимает `source, coin, since, until, bot_start`. Показатели по всем сделкам лежат в `all`, полные зеркала в `mirrored`, `opened` и `closed`. Для коллов используйте `calls.groups[]` и `calls.rows[].leader`. При нескольких группах верхние `calls.leader` и `calls.comparison` равны `null`. CLI `sync` и `report` опускают строки входов и сверки в JSON.
+- `GET /api/status` возвращает состояние сборщика, `asof` и `live`. Для поиска расхождения проверьте `live.fresh` и `live.rows[].delta`. В `live.accounts` баланс USDC и занятая маржа имеют независимые отметки времени и свежести. В `live.rows[].legs[].notionalUsd` хранится текущая стоимость каждой позиции. Расстояние до ликвидации находится в `hedgeLiquidation.distancePct`, когда доступна цена.
+- `GET /api/report` принимает `source, coin, since, until, bot_start`. Показатели по всем сделкам лежат в `all`, полные зеркала в `mirrored`, `opened` и `closed`. Ручные выплаты из `[[call_rewards]]` и результат с ними лежат в `rewards`. Привязка по началу позиции описана в [rewards.py](calculator/rewards.py). Для коллов используйте `calls.groups[]` и `calls.rows[].leader`. Архивные группы имеют поле `until` и появляются только при наличии входов. При нескольких действующих группах верхние `calls.leader` и `calls.comparison` равны `null`. CLI `sync` и `report` опускают строки входов и сверки в JSON.
 - `GET /api/history` принимает `kind` (`fills`, `funding`, `orders`, `margins`), `wallet, coin, since, until, page`. На странице 50 строк, `export=true` отдаёт весь отфильтрованный CSV.
 
 ## React и Material UI
 
 - [main.jsx](frontend/main.jsx) объединяет вкладки и [фильтры](frontend/filters.jsx). [queries.js](frontend/queries.js) формирует параметры, [api.js](frontend/api.js) отвечает за обновления.
-- [summary.jsx](frontend/summary.jsx) показывает метрики, [chart.jsx](frontend/chart.jsx) строит график. [live.jsx](frontend/live.jsx) выводит текущий баланс, [session.jsx](frontend/session.jsx) хранит время запуска и показывает сверку.
-- [Группировка позиций](frontend/positions/view.js) отделена от [таблицы](frontend/positions/index.jsx), [статусов](frontend/positions/state.jsx) и [деталей](frontend/positions/details.jsx). [Выбор коллера](frontend/call-view.js) отделён от [таблицы коллов](frontend/calls.jsx).
+- [summary.jsx](frontend/summary.jsx) показывает метрики, расходы и награды. [balances.js](frontend/balances.js) готовит балансы по всем собственным адресам без фильтров. [live.jsx](frontend/live.jsx) выводит текущий баланс, [session.jsx](frontend/session.jsx) хранит время запуска и показывает сверку.
+- [Группировка позиций](frontend/positions/view.js) отделена от [таблицы](frontend/positions/index.jsx), [статусов](frontend/positions/state.jsx) и [деталей](frontend/positions/details.jsx). Поля `openNotionalUsd`, `openSize` и `size` разделяют стоимость остатка, количество и входы с доборами.
 - [Счета](frontend/wallets.jsx), [история](frontend/ledger.jsx), [исполнения](frontend/fills.jsx) и [маржа](frontend/margin.jsx) используют [общие компоненты](frontend/parts.jsx) и [форматирование](frontend/format.js). Стили лежат в [static/style.css](static/style.css).
 
 ## Проверка

@@ -70,6 +70,17 @@ def _liquidation_price(raw):
     return str(price) if price > 0 else None
 
 
+def spot_usdc(state):
+    """Total includes held collateral. An empty spot wallet is a confirmed zero."""
+    balances = state["balances"]
+    if not isinstance(balances, list):
+        raise ValueError("Нет списка балансов")
+    usdc = [number(row["total"]) for row in balances if row["coin"] == "USDC"]
+    if len(usdc) > 1:
+        raise ValueError("Повторная строка USDC")
+    return usdc[0] if usdc else ZERO
+
+
 def account_snapshot(state):
     if type(state.get("time")) is not int or state["time"] <= 0 or not isinstance(state.get("assetPositions"), list):
         raise ValueError("Неполный снимок счёта")

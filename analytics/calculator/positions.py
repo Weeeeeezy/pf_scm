@@ -6,10 +6,32 @@ from ..events import ZERO
 from .accounting import cycle_total, summary
 
 
+def _source_sizes(c, source, opening, gaps):
+    """Return the remaining and cumulative entry quantities of this source cycle."""
+    if not source or c["status"] == "UNASSIGNED":
+        return None, None
+    if any(name == c["source"] and coin == c["coin"] for name, coin in gaps):
+        return (ZERO if c["sourceEnd"] is not None else None), None
+    # Source fills are ordered and reversals already split. The hedge can still
+    # be open after the source exits, or cover several sources in one trade.
+    last = source[-1]
+    return abs(D(last["start"]) + D(last["qty"])), sum((abs(D(f["qty"])) for f in opening), ZERO)
+
+
+def _open_notional(size, mark):
+    """Value the remaining source position at the report mark, before leverage."""
+    if size == ZERO:
+        return ZERO
+    if size is None or mark is None:
+        return None
+    return size * D(mark)
+
+
 def detail(c, book):
     legs = c["legs"]
     source = [x for x in legs if x["wallet"] == c["source"]]
     opening = [x for x in source if D(x["qty"])*D(x["start"]) >= 0]
+    open_size, entry_size = _source_sizes(c, source, opening, book["gaps"])
     by_id = {x["uid"]: x for x in legs}
     pairs = []
     for m in c["matches"]:
@@ -17,12 +39,18 @@ def detail(c, book):
         pairs.append(dict(time=a["time"], hedgeTime=b["time"], qty=m["qty"], lag=m["lag"],
                           shared=b.get("shared", False), originalQty=b.get("originalQty", b["qty"]),
                           late=m["late"], manual=m.get("manual", False),
+                          lateEntry=m["late"] and D(a["start"]) * D(a["qty"]) >= 0,
+                          reconciliation=m.get("reconciliation", False),
                           sourcePx=a["price"], hedgePx=b["price"], side="buy" if D(a["qty"]) > 0 else "sell"))
+    pairs.sort(key=lambda pair: (pair["time"], pair["hedgeTime"]))
     return dict(**{k: c[k] for k in ("id", "source", "coin", "start", "end", "coverage", "status", "incomplete")},
-                size=sum((abs(D(f["qty"])) for f in opening), ZERO),
+                openSize=open_size, openNotionalUsd=_open_notional(open_size, book["marks"].get(c["coin"])),
+                size=entry_size,
                 side="long" if opening and D(opening[0]["qty"]) > 0 else "short",
                 lastIncrease=opening[-1]["uid"] if opening and c["status"] != "UNASSIGNED" else None,
                 sourceEnd=c["sourceEnd"], pairs=pairs, legs=legs, offsets=c["offsets"],
+                reconciled=c.get("reconciled", False),
+                previousCorrection=c.get("previousCorrection"),
                 offsetQty=c["offsetQty"], lateQty=c["lateQty"], shared=any(p["shared"] for p in pairs),
                 **summary([c], book))
 

@@ -1,15 +1,31 @@
 """Receive live events, track freshness, buffer receipts and wake the journal worker."""
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
 import logging
 from threading import Lock
-from time import monotonic
+from time import monotonic, time
 
 from . import database
-from .balance import compare
-from .events import account_snapshot, event_id
+from .balance import compare, position_margin
+from .collector import WS_USER_LIMIT
+from .events import account_snapshot, event_id, spot_usdc
 
 log = logging.getLogger("uvicorn.error")
 MAX_AGE = 12
+BALANCE_INTERVAL = 20
+MAX_BALANCE_AGE = 45
+MODE_TTL = 300
+
+
+@dataclass(frozen=True)
+class Balance:
+    # spotState has no exchange timestamp. Track receipt and expiration separately.
+    mode: str
+    value: Decimal
+    streamed: bool = False
+    received: int = field(default_factory=lambda: int(time() * 1000))
+    seen: float = field(default_factory=lambda: monotonic())
 
 
 def settings(positions):
@@ -21,6 +37,15 @@ def _margin_changed(position, before):
     return any(position.get(key) != before.get(key) for key in fields)
 
 
+def _account(wallet, snapshot, recent, balance, now):
+    stamp, positions = snapshot or (None, {})
+    margin = position_margin(positions) if recent else None
+    value = balance.value if balance and now - balance.seen <= MAX_BALANCE_AGE else None
+    return dict(name=wallet.name, hedge=wallet.hedge, mode=balance.mode if balance else None,
+                balance=value, balanceTime=balance.received if balance else None, balanceFresh=value is not None,
+                marginUsed=margin, marginTime=stamp, marginFresh=margin is not None)
+
+
 class Monitor:
     def __init__(self, path, cfg, wake):
         self.path, self.cfg, self.wake = path, cfg, wake
@@ -28,6 +53,8 @@ class Monitor:
         self.lock = Lock()
         self.margin_revision = 0
         self.seen, self.pending = {}, set()
+        self.balances = {}
+        self.modes = {}
         self.receipts = {w.name: {} for w in cfg.wallets}
         self.retries = {}
         self.names = {w.address: w.name for w in cfg.wallets}
@@ -36,6 +63,9 @@ class Monitor:
             self.snapshots = database.saved_snapshots(db, cfg)
 
     def event(self, channel, data):
+        if channel == "spotState":
+            self._spot_state(data)
+            return
         name = self.names.get(data.get("user", "").lower())
         if not name:
             return
@@ -59,6 +89,21 @@ class Monitor:
                     return
                 self.pending.add((name, "fills" if channel == "userFills" else "funding"))
                 self.wake.set()
+
+    def _spot_state(self, data):
+        # A bad optional balance message must never disconnect the fill and position feed.
+        try:
+            name = self.names.get(data["user"].lower())
+            if not name:
+                return
+            value = spot_usdc(data["spotState"])
+        except (KeyError, AttributeError, TypeError, ValueError, InvalidOperation) as error:
+            log.warning("Пропущен снимок spotState: %s", error)
+            return
+        with self.lock:
+            mode, expires = self.modes.get(name, (None, 0))
+            if mode == "unifiedAccount" and expires > monotonic():
+                self.balances[name] = Balance(mode, value, streamed=True)
 
     def receipts_through(self, name, start, end):
         with self.lock:
@@ -106,13 +151,58 @@ class Monitor:
 
     def current(self):
         with self.lock:
-            cutoff = monotonic() - MAX_AGE
+            now = monotonic()
+            cutoff = now - MAX_AGE
             recent = {name for name, seen in self.seen.items() if seen >= cutoff}
             snapshots = self.snapshots.copy()
+            balances = self.balances.copy()
             revision = self.margin_revision
         result = compare(self.cfg, snapshots, self.wallets.keys() <= recent,
                          hedge_fresh=self.cfg.hedge in recent)
-        return dict(result, marginRevision=revision)
+        accounts = [_account(w, snapshots.get(w.name), w.name in recent, balances.get(w.name), now)
+                    for w in self.cfg.wallets]
+        return dict(result, marginRevision=revision, accounts=accounts)
+
+    def poll_balances(self, api, stop):
+        # Confirm the account mode on startup and periodically. Active unified
+        # streams need no other requests, all other balances use the REST fallback.
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            while not stop.is_set():
+                now = monotonic()
+                jobs = {}
+                with self.lock:
+                    balances = self.balances.copy()
+                for wallet in self.cfg.wallets:
+                    name = wallet.name
+                    mode, expires = self.modes.get(name, (None, 0))
+                    previous = balances.get(name)
+                    if expires <= now:
+                        mode = None
+                    elif previous and previous.streamed and now - previous.seen <= MAX_AGE:
+                        continue
+                    jobs[pool.submit(api.usdc_balance, wallet.address, mode)] = name
+                batch = {}
+                for job in as_completed(jobs):
+                    name = jobs[job]
+                    try:
+                        mode, value = job.result()
+                        batch[name] = Balance(mode, value)
+                    except Exception as error:
+                        log.warning("Баланс USDC %s: %s", name, error)
+                with self.lock:
+                    for name in jobs.values():
+                        result = batch.get(name)
+                        if result and self.modes.get(name, (None, 0))[1] <= now:
+                            self.modes[name] = result.mode, now + MODE_TTL
+                        # A WS tick during this poll is newer than its REST request.
+                        current = self.balances.get(name)
+                        if current and current.streamed and current.seen >= now:
+                            continue
+                        if result is None:
+                            self.balances.pop(name, None)
+                        else:
+                            self.balances[name] = result
+                stop.wait(BALANCE_INTERVAL)
 
     def drain(self):
         with self.lock:
@@ -121,12 +211,14 @@ class Monitor:
             return batch
 
     def backup(self, api, stop):
-        # Only poll missing or delayed streams. Mainnet history has a separate rate budget.
+        # Keep accounts outside the WS limit within the five-second comparison window.
+        rest_only = self.cfg.wallets[WS_USER_LIMIT:]
         with ThreadPoolExecutor(max_workers=5) as pool:
-            while not stop.wait(5):
+            while not stop.wait(3 if rest_only else 5):
                 with self.lock:
-                    late = [w for w in self.cfg.wallets if monotonic() - self.seen.get(w.name, -1e20) >= 5]
-                jobs = {w: pool.submit(api, "clearinghouseState", user=w.address, dex="") for w in late}
+                    cutoff = monotonic() - 5
+                    late = [w for w in self.cfg.wallets[:WS_USER_LIMIT] if self.seen.get(w.name, -1e20) <= cutoff]
+                jobs = {w: pool.submit(api, "clearinghouseState", user=w.address, dex="") for w in (*rest_only, *late)}
                 for w, job in jobs.items():
                     try:
                         self.update(w.name, account_snapshot(job.result()))

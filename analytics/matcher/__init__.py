@@ -8,7 +8,7 @@ from .journal import Journal, prepare
 from .netting import pair_coin
 
 # Bump only when a cached book could yield a different result after replay.
-REPORT_VERSION = 9
+REPORT_VERSION = 12
 
 
 def split_flip(f):
@@ -48,7 +48,7 @@ def source_cycles(rows):
         yield current
 
 
-def match_cycles(cfg, journal: Journal, manual):
+def match_cycles(cfg, journal: Journal, manual, reconciliations):
     sources = defaultdict(list)
     for (name, coin), rows in journal.fills.items():
         if name != cfg.hedge:
@@ -63,9 +63,12 @@ def match_cycles(cfg, journal: Journal, manual):
             extras[key] = extra
         return extras[key]
 
+    incomplete = {coin for _, coin in journal.gaps}
     for coin in sorted({coin for _, coin in journal.fills}):
         hedge = journal.fills.get((cfg.hedge, coin), [])
-        rest = pair_coin(sources[coin], hedge, cfg.match_seconds * 1000, manual)
+        plans = () if coin in incomplete else reconciliations
+        rest = pair_coin(sources[coin], hedge, cfg.match_seconds * 1000, manual, plans,
+                         complete=coin not in incomplete)
         cycles.extend(sources[coin])
         for receipt in rest:
             unallocated(receipt)["legs"].append(receipt)
@@ -109,10 +112,11 @@ def observer_data(cfg, journal, asof):
     return cycles, stale
 
 
-def book_settings(cfg, manual):
+def book_settings(cfg, manual, reconciliations):
     """These inputs must match before a stored report can be reused."""
     return dict(version=REPORT_VERSION, network=cfg.network, hedge=cfg.hedge, wallets=cfg.accounts,
-                window=cfg.match_seconds, manualCloses=manual, callGroups=cfg.groups,
+                window=cfg.match_seconds, manualCloses=manual, reconciliations=reconciliations,
+                callGroups=cfg.groups, callHistory=cfg.history, callRewards=cfg.rewards,
                 callExcluded=cfg.call_excluded, observerAddresses=cfg.observer_addresses)
 
 
@@ -121,17 +125,24 @@ def build(cfg, journal):
     data = prepare({w.name: journal[w.name] for w in cfg.wallets})
     observed, stale = observer_data(cfg, journal, data.asof)
     manual = journal[cfg.hedge].get("manualCloses", {})
-    cycles = match_cycles(cfg, data, manual)
-    if manual:
-        applied = {m["b"] for c in cycles for m in c["matches"] if m.get("manual")}
-        for uid in manual.keys() - applied:
-            data.alerts.add(f"Не удалось подтвердить ручную привязку закрытия {uid}")
+    reconciliations = journal[cfg.hedge].get("reconciliations", [])
+    cycles = match_cycles(cfg, data, manual, reconciliations)
+    if manual or reconciliations:
+        links = {m["b"]: m for c in cycles for m in c["matches"] if m.get("manual")}
+        for uid, source in manual.items():
+            match = links.get(uid, {})
+            if match.get("a") != source or match.get("reconciliation"):
+                data.alerts.add(f"Не удалось подтвердить ручную привязку закрытия {uid}")
+        for plan in reconciliations:
+            uid = plan["hedge"]
+            if not links.get(uid, {}).get("reconciliation"):
+                data.alerts.add(f"Не удалось подтвердить ручную сверку хеджа {uid}")
     finalize(cycles, data.gaps, data.alerts)
     fills = [f for group in data.fills.values() for f in group]
     funding = [p for group in data.payments.values() for p in group]
     check_allocations(fills, funding, cycles)
     return dict(
-        **book_settings(cfg, manual), asof=data.asof, observerCycles=observed, observerStale=stale,
+        **book_settings(cfg, manual, reconciliations), asof=data.asof, observerCycles=observed, observerStale=stale,
         gaps=sorted(data.gaps), recheck=sorted(data.recheck),
         cycles=cycles, alerts=sorted(data.alerts), marks=data.marks,
         fills=fills, orders=data.orders, funding=funding,

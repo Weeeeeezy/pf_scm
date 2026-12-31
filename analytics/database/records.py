@@ -3,7 +3,7 @@ import json
 
 from ..events import event_id
 from .core import encode, wallet_id
-from .links import manual_closes
+from .links import manual_closes, reconciliations
 from .positions import observations, save_snapshots
 
 
@@ -62,4 +62,5 @@ def journal(db, cfg):
         data.update(observations(db, wid))
         result[wallet.name] = data
     result[cfg.hedge]["manualCloses"] = manual_closes(db, cfg)
+    result[cfg.hedge]["reconciliations"] = reconciliations(db, cfg)
     return result

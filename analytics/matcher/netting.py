@@ -7,6 +7,8 @@ from itertools import combinations
 from ..events import ZERO
 from .allocation import allocate
 from .late_closes import settle_late_closes, settle_manual_closes
+from .late_entries import settle_late_entries
+from .reconciliation import apply_reconciliations
 
 
 def exact_group(candidates, remaining, amount):
@@ -161,23 +163,35 @@ def update_coverage(cycle):
     cycle["coverage"] = matched / size
     if cycle["ambiguous"]:
         cycle["status"] = "AMBIGUOUS"
+    elif matched == size and cycle.get("reconciled"):
+        cycle["status"] = "RECONCILED"
     elif matched == size:
         cycle["status"] = "LATE" if cycle["lateQty"] else "MATCHED"
     else:
         cycle["status"] = "PARTIAL" if matched else "UNHEDGED"
 
 
-def pair_coin(cycles, hedge, window, manual=None):
-    """Match timely fills, offset remaining sources, then check for late hedge closures."""
+def _close_remaining(matcher, cycles, receipts, manual):
+    rest = settle_late_closes(cycles, receipts, matcher.remaining, matcher.window)
+    return settle_manual_closes(matcher, rest, manual) if manual and rest else rest
+
+
+def pair_coin(cycles, hedge, window, manual=None, reconciliations=(), *, complete=True):
+    """Timely matches and offsets take priority over delayed hedge orders."""
     matcher = ContractMatcher(cycles, hedge, window)
     unassigned = []
     for index, receipt in enumerate(hedge):
         if not matcher.match(index):
             unassigned.append(receipt)
     matcher.offset_sources(matcher.legs)
-    rest = settle_late_closes(cycles, unassigned, matcher.remaining, window)
-    if manual and rest:
-        rest = settle_manual_closes(matcher, rest, manual)
+    if complete and unassigned:
+        reserved = set(manual or ()) | {plan["hedge"] for plan in reconciliations}
+        unassigned = settle_late_entries(matcher, unassigned, reserved)
+    rest = _close_remaining(matcher, cycles, unassigned, manual)
+    if reconciliations and rest:
+        unused = apply_reconciliations(matcher, rest, reconciliations)
+        # A transferred hedge share may itself have a later exit outside the window.
+        rest = _close_remaining(matcher, cycles, unused, manual) if len(unused) < len(rest) else unused
     for cycle in cycles:
         update_coverage(cycle)
     return rest

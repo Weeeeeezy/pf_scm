@@ -8,9 +8,10 @@ import urllib.request
 
 import certifi
 
-from .events import event_id
+from .events import event_id, number, spot_usdc
 
 log = logging.getLogger(__name__)
+WS_USER_LIMIT = 10  # Across all user subscriptions on one IP, including the hedge.
 
 
 class PublicAPI:
@@ -27,6 +28,17 @@ class PublicAPI:
 
     def universe(self):
         return [r["name"] for r in self._public(self.url, "meta")["universe"]]
+
+    def usdc_balance(self, address, mode=None):
+        """Read just one source of collateral. The next poll handles transient errors."""
+        if mode is None:
+            mode = self._public(self.url, "userAbstraction", user=address)
+        if mode in ("unifiedAccount", "portfolioMargin"):
+            return mode, spot_usdc(self._public(self.url, "spotClearinghouseState", user=address))
+        if mode in ("disabled", "default", "dexAbstraction", "standard"):
+            state = self._public(self.url, "clearinghouseState", user=address, dex="")
+            return mode, number(state["marginSummary"]["accountValue"])
+        raise ValueError("Неизвестный режим счёта")
 
     def leverage_changes(self, address, universe, end):
         """Only successful account-level leverage changes for the default mainnet market."""
@@ -99,22 +111,20 @@ def listen(cfg, monitor, stop, status):
 
     delay = 1
     tls = ssl.create_default_context(cafile=certifi.where())
-    if len(cfg.wallets) > 10:
-        status["stream"] = "REST"
-        return
+    subscribed = cfg.wallets[:WS_USER_LIMIT]
     while not stop.is_set():
         try:
             with connect("wss://" + cfg.host + "/ws", ssl=tls, open_timeout=10,
                          close_timeout=1, max_size=8 << 20) as ws:
-                for wallet in cfg.wallets:
-                    for kind in ("userFills", "userFundings", "clearinghouseState"):
+                for wallet in subscribed:
+                    for kind in ("userFills", "userFundings", "clearinghouseState", "spotState"):
                         sub = {"type": kind, "user": wallet.address}
                         if kind == "clearinghouseState":
                             sub["dex"] = ""
                         if kind == "userFills":
                             sub["aggregateByTime"] = False
                         ws.send(json.dumps({"method": "subscribe", "subscription": sub}))
-                status["stream"] = "WebSocket"
+                status["stream"] = "WebSocket + REST" if len(subscribed) < len(cfg.wallets) else "WebSocket"
                 last_ping = time.monotonic()
                 while not stop.is_set():
                     if time.monotonic() - last_ping >= 25:
@@ -125,10 +135,13 @@ def listen(cfg, monitor, stop, status):
                     except TimeoutError:
                         continue
                     if message.get("channel") == "error":
+                        if "spotstate" in str(message).lower():
+                            log.warning("Подписка spotState отклонена. Баланс доступен через REST.")
+                            continue
                         raise ValueError("Подписка отклонена")
                     delay = 1
-                    if message.get("channel") in {"userFills", "userFundings", "clearinghouseState"}:
-                        monitor.event(message["channel"], message["data"])
+                    if message.get("channel") in {"userFills", "userFundings", "clearinghouseState", "spotState"}:
+                        monitor.event(message["channel"], message.get("data"))
         except Exception as exc:
             status["stream"] = "REST"
             if not stop.is_set():

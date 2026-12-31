@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { callView } from './call-view.js';
+import { callView, leaderLabel } from './call-view.js';
 
 const first = {
   leader: 'one', followers: ['a', 'b'], margin: '10', callPositions: { net: '1' },
@@ -45,4 +45,26 @@ test('a source filter keeps its zero wallet without restoring other assigned acc
   ] };
   assert.deepEqual(callView(filtered, {}, '').wallets, [{ name: 'b', fills: 0, leader: 'one' }]);
   assert.deepEqual(callView(filtered, {}, 'two').wallets, []);
+});
+
+test('a transferred follower keeps both ledgers but counts once across callers', () => {
+  const archived = { ...second, until: 100, followers: ['a'], wallets: [{ name: 'a', fills: 1 }] };
+  const rows = [{ leader: 'one', source: 'a', time: 100 }, { leader: 'two', source: 'a', time: 99 }];
+  const report = { groups: [first, archived], rows };
+  const totals = { net: '3' };
+  const all = callView(report, totals, '');
+  assert.deepEqual(all.groups.map(leaderLabel), ['one', 'two (архив)']);
+  assert.equal(all.summary, report);
+  assert.equal(all.totals, totals);
+  assert.equal(all.rows, rows);
+  assert.equal(all.accountCount, 2);
+  assert.equal(all.activeCount, 1);
+  assert.deepEqual(all.wallets.map(w => [w.name, w.leader]), [['a', 'one'], ['b', 'one'], ['a', 'two']]);
+
+  const old = callView(report, totals, 'two');
+  assert.equal(old.summary, archived);
+  assert.deepEqual(old.rows, [rows[1]]);
+  assert.equal(old.accountCount, 1);
+  const recent = { groups: [first], rows: [rows[0]] };
+  assert.equal(callView(recent, totals, 'two').summary, recent);
 });

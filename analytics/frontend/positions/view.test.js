@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { lastIncrease, positionView } from './view.js';
+import { lastIncrease, lateCloseQty, lateEntries, pairLabel, positionView, reconciliation } from './view.js';
 
 const cycles = [
   { id: 1, coin: 'SOL', status: 'MATCHED', end: 100 },
@@ -38,4 +38,71 @@ test('the entry margin belongs to the last increase, not a later hedge or exit',
   const legs = [{ uid: 'entry' }, { uid: 'addition' }, { uid: 'hedge' }];
   assert.equal(lastIncrease({ legs, lastIncrease: 'addition' }), legs[1]);
   assert.equal(lastIncrease({ legs, lastIncrease: null }), undefined);
+});
+
+test('manual recovery stays in discrepancies and overview for open and closed positions', () => {
+  const recovered = [null, 100].map((end, id) => ({ id, coin: 'SOL', status: 'RECONCILED', end }));
+  const data = { cycles: recovered, contracts };
+  assert.deepEqual(positionView(data, 'mirrors', 'all').groups[0].rows, []);
+  assert.deepEqual(positionView(data, 'other', 'open').groups[0].rows, [recovered[0]]);
+  assert.deepEqual(positionView(data, 'other', 'closed').groups[0].rows, [recovered[1]]);
+  assert.deepEqual(positionView(data, 'overview', 'all').groups[1].rows, recovered);
+});
+
+test('two carried portions of a long are counted separately from the other account', () => {
+  const carry = qty => ({ manual: true, carry: true, qty, peer: 'raf_mobile' });
+  const exit = { status: 'RECONCILED', side: 'long', pairs: [], offsets: [
+    carry('0.01'), carry('8.13'), { manual: true, carry: false, peer: 'raf_safari', qty: '8.18' },
+    { peer: 'other', qty: '4' },
+  ] };
+  assert.deepEqual(reconciliation(exit), {
+    received: 0, forwarded: 8.14, peers: [['raf_safari', 8.18]], trades: [],
+  });
+  const entry = { ...exit, status: 'PARTIAL', reconciled: true, offsets: [carry('-0.01'), carry('-8.13')] };
+  assert.equal(reconciliation(entry).received, 8.14);
+  assert.equal(reconciliation({ ...entry, side: 'short' }).forwarded, 8.14);
+});
+
+test('the 0.22 Hyper fill is separate from the 8.18 internal offset and earlier manual closes', () => {
+  const trade = { side: 'buy', qty: '0.22', manual: true, late: true, reconciliation: true };
+  const cycle = { status: 'RECONCILED', side: 'short', pairs: [trade], lateQty: '0.22',
+    offsets: [{ peer: 'raf_mobile', manual: true, qty: '-8.18' }] };
+  assert.deepEqual(reconciliation(cycle), {
+    received: 0, forwarded: 0, peers: [['raf_mobile', 8.18]], trades: [trade],
+  });
+  assert.equal(lateCloseQty(cycle), 0);
+  assert.equal(pairLabel(trade), 'Выравнивание Hyper · вне окна');
+  const manual = { qty: '1.6', late: true, manual: true };
+  const lobster = { status: 'LATE', pairs: [manual], lateQty: '1.6' };
+  assert.equal(reconciliation(lobster), null);
+  assert.equal(lateCloseQty(lobster), '1.6');
+  assert.equal(lateCloseQty({ ...cycle, pairs: [manual, trade] }), 1.6);
+  assert.equal(pairLabel(manual), 'Связано вручную · вне окна');
+  assert.equal(pairLabel({ late: true }), 'Вне окна');
+});
+
+test('a late opening hedge does not trigger a late exit notice', () => {
+  for (const [coin, qty, lag] of [['NEAR', '37.4', 181482], ['ZEC', '0.09', 106578]]) {
+    const pair = { lateEntry: true, late: true, qty, lag };
+    const cycle = { status: 'LATE', coin, pairs: [pair], lateQty: qty };
+    assert.equal(pairLabel(pair), 'Поздний вход');
+    assert.deepEqual(lateEntries(cycle), { qty: +qty, lag });
+    assert.equal(lateCloseQty(cycle), 0);
+  }
+});
+
+test('split entry shares sum once, with the largest lag independent of exits and corrections', () => {
+  const pairs = [
+    { qty: '5', lag: 500, late: false },
+    { qty: '30', lag: 181482, late: true, lateEntry: true },
+    { qty: '7.4', lag: 181000, late: true, lateEntry: true },
+    { qty: '1.6', lag: 200000, late: true, manual: true },
+    { qty: '0.22', lag: 300000, late: true, reconciliation: true },
+  ];
+  for (const status of ['PARTIAL', 'RECONCILED', 'LATE']) {
+    const cycle = { status, pairs, lateQty: '39.22' };
+    assert.deepEqual(lateEntries(cycle), { qty: 37.4, lag: 181482 });
+    assert.equal(lateCloseQty(cycle), 1.6);
+  }
+  assert.equal(lateEntries({ pairs: pairs.filter(p => !p.lateEntry) }), null);
 });

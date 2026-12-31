@@ -16,6 +16,18 @@ CREATE TABLE IF NOT EXISTS manual_closes(
  FOREIGN KEY(a_wallet,a_time,coin,a_tid,a_oid,a_side) REFERENCES fills(wallet,time,coin,tid,oid,side),
  FOREIGN KEY(b_wallet,b_time,coin,b_tid,b_oid,b_side) REFERENCES fills(wallet,time,coin,tid,oid,side));
 
+-- An ordered set of offset pairs, anchored by the real hedge correction.
+CREATE TABLE IF NOT EXISTS reconciliation_offsets(
+ coin TEXT NOT NULL,
+ h_wallet INTEGER NOT NULL, h_time INTEGER NOT NULL, h_tid TEXT NOT NULL, h_oid TEXT NOT NULL, h_side TEXT NOT NULL,
+ step INTEGER NOT NULL,
+ a_wallet INTEGER NOT NULL, a_time INTEGER NOT NULL, a_tid TEXT NOT NULL, a_oid TEXT NOT NULL, a_side TEXT NOT NULL,
+ b_wallet INTEGER NOT NULL, b_time INTEGER NOT NULL, b_tid TEXT NOT NULL, b_oid TEXT NOT NULL, b_side TEXT NOT NULL,
+ PRIMARY KEY(h_wallet,h_time,coin,h_tid,h_oid,h_side,step),
+ FOREIGN KEY(h_wallet,h_time,coin,h_tid,h_oid,h_side) REFERENCES fills(wallet,time,coin,tid,oid,side),
+ FOREIGN KEY(a_wallet,a_time,coin,a_tid,a_oid,a_side) REFERENCES fills(wallet,time,coin,tid,oid,side),
+ FOREIGN KEY(b_wallet,b_time,coin,b_tid,b_oid,b_side) REFERENCES fills(wallet,time,coin,tid,oid,side));
+
 CREATE TABLE IF NOT EXISTS funding(
  wallet INTEGER NOT NULL REFERENCES wallets(id), time INTEGER NOT NULL, coin TEXT NOT NULL,
  hash TEXT NOT NULL, raw TEXT NOT NULL, PRIMARY KEY(wallet,time,coin,hash)) WITHOUT ROWID;

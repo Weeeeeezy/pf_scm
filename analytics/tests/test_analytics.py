@@ -126,6 +126,57 @@ class AnalyticsTests(SyncTestCase):
         self.assertEqual(r["mirrored"]["count"], 0)
         self.assertEqual(r["all"]["count"], 3)
         self.assertEqual(sorted(c["status"] for c in r["cycles"]), ["AMBIGUOUS","AMBIGUOUS","UNASSIGNED"])
+        extra = next(c for c in r["cycles"] if c["status"] == "UNASSIGNED")
+        self.assertEqual((extra["openSize"], extra["size"]), (None, None))
+        self.assertIsNone(extra["openNotionalUsd"])
+
+    def test_partial_pump_exit_keeps_entry_size_across_filters_and_restart(self):
+        self.api.price = D(".003824")
+        for wallet, time, qty, order in (
+            ("A", 100, 198299, 1), ("A", 100, 482182, 1), ("B", 2366, -680481, 2),
+            ("A", 60000, -13075, 3), ("A", 60000, -654289, 3),
+            ("B", 64721, 586470, 4), ("B", 67851, 80894, 5),
+        ):
+            self.api.fill(wallet, time, qty, coin="PUMP", oid=order)
+        self.api.data["A"]["userFillsByTime"].reverse()
+        result = self.run_sync(source="A", until=BASE+500)
+        position, = result["cycles"]
+        self.assertEqual((position["openSize"], position["size"]), (13117, 680481))
+        self.assertEqual(position["openNotionalUsd"], D("50.159408"))
+        self.assertEqual(position["positions"], {})  # Net of the hedge.
+        self.assertEqual(self.run_sync(source="A", until=BASE+500), result)
+        self.assertEqual(sum(self.added.values()), 0)
+
+    def test_short_reduction_and_addition_keep_separate_quantities(self):
+        self.api.fill("A", 100, "-1.2")
+        self.api.fill("A", 200, ".9")
+        self.api.fill("A", 300, "-.45")
+        position, = self.run_sync()["cycles"]
+        self.assertEqual((position["openSize"], position["size"]), (D(".75"), D("1.65")))
+        self.assertEqual(position["openNotionalUsd"], D(".75") * self.api.price)
+
+    def test_notional_follows_mark_without_changing_quantity_or_rescaling_for_leverage(self):
+        self.api.fill("A", 10, "2", "100")
+        self.api.fill("B", 15, "-2", "100")
+        self.run_sync()
+        for leg in self.book["cycles"][0]["legs"]:
+            leg["leverage"] = 5
+        self.book["marks"]["SOL"] = "101.015"
+        row, = calculator.report(self.book)["cycles"]
+        self.assertEqual(row["openNotionalUsd"], D("202.03"))
+        self.book["marks"].clear()
+        row, = calculator.report(self.book)["cycles"]
+        self.assertEqual(row["openSize"], 2)
+        self.assertIsNone(row["openNotionalUsd"])
+
+    def test_missing_source_history_only_hides_its_own_sizes(self):
+        self.api.fill("A", 100, "-.3")["startPosition"] = "1"
+        self.api.fill("A1", 200, "1.5")
+        rows = {c["source"]: c for c in self.run_sync()["cycles"]}
+        self.assertEqual((rows["A"]["openSize"], rows["A"]["size"]), (None, None))
+        self.assertIsNone(rows["A"]["openNotionalUsd"])
+        self.assertEqual(rows["A1"]["openNotionalUsd"], D("1.5") * self.api.price)
+        self.assertEqual((rows["A1"]["openSize"], rows["A1"]["size"]), (D("1.5"), D("1.5")))
 
     def test_partial_position_and_mark(self):
         self.api.fill("A", 100, 3, 60)
@@ -146,6 +197,7 @@ class AnalyticsTests(SyncTestCase):
         self.assertEqual(result["mirrored"]["cycles"], 2)
         self.assertEqual(result["closed"]["fees"], D(".1"))
         self.assertEqual(result["opened"]["fees"], D(".2"))
+        self.assertEqual([(c["openSize"], c["size"]) for c in result["cycles"]], [(2, 2), (0, 1)])
         self.assertEqual(len(self.book["fills"]), 5)
 
     def test_funding_shared_and_rebate(self):
@@ -164,6 +216,8 @@ class AnalyticsTests(SyncTestCase):
         self.api.fill("A", 1000, -2)
         r = self.run_sync(source="A",coin="SOL",until=BASE+500)
         self.assertEqual(r["closed"]["count"], 4)
+        self.assertNotIn("SOL", self.book["marks"])
+        self.assertEqual(r["cycles"][0]["openNotionalUsd"], 0)
         self.assertEqual(r["cycles"][0]["pairs"][-1]["lag"], -20)
         self.assertEqual(len(calculator.ledger(self.book,until=BASE+500)),2)
         self.assertEqual(calculator.report(self.book,coin="ETH")["all"]["count"],0)
@@ -219,6 +273,9 @@ class AnalyticsTests(SyncTestCase):
         self.assertEqual(old["sourceEnd"], BASE+2100000)
         self.assertIsNone(old["end"])
         self.assertEqual(old["positions"], {"SOL":D("-12.31")})
+        self.assertEqual((old["openSize"], old["size"]), (0, D("12.31")))
+        self.assertEqual(old["openNotionalUsd"], 0)
+        self.assertEqual((new["openSize"], new["size"]), (D("8.16"), D("8.16")))
         self.assertEqual(new["status"], "MATCHED")
         self.assertEqual(new["pumpMargin"]["entry"], D("491.05248"))
         self.assertEqual(new["legs"][0]["leverage"], 1)

@@ -1,9 +1,9 @@
 import { Paper, Tooltip } from '@mui/material';
-import { ArrowLeftRight, ChartNoAxesCombined, CircleCheck, CircleDashed, Clock3,
-  Link2, RadioTower, ReceiptText, Unlink2, Wallet } from 'lucide-react';
+import { ArrowLeftRight, ChartNoAxesCombined, Link2, RadioTower, ReceiptText, Wallet } from 'lucide-react';
 import { Amount, PanelHead } from './parts.jsx';
 import { CallTotal } from './margin.jsx';
-import { number } from './format.js';
+import { leaderLabel } from './call-view.js';
+import { number, stamp } from './format.js';
 
 export function Metric({ icon: Icon, title, value, children }) {
   return <Paper variant="outlined" className="metric">
@@ -14,16 +14,16 @@ export function Metric({ icon: Icon, title, value, children }) {
 }
 
 function CallMarginCard({ calls }) {
-  const leaders = calls.groups.map(group => group.leader).join(', ');
-  return <Tooltip describeChild title={'Входы и доборы закреплённых тейлеров по коллам ' + leaders +
-    ' за выбранный период. Исключены сами коллеры, ' +
+  const leaders = calls.groups.map(leaderLabel).join(', ');
+  return <Tooltip describeChild title={'Входы и доборы тейлеров по коллам ' + leaders +
+    ' за выбранный период. Учитываем состав группы на момент входа. Исключены ' +
     (calls.excluded.length ? calls.excluded.join(', ') + ', ' : '') + 'внешние счета и хедж.'}>
-    <a className="margin-card call-margin" href="#calls">
+    <div className="margin-card call-margin">
       <Metric icon={RadioTower} title="Маржа входов по коллам" value={<CallTotal item={calls} />}>
         {calls.missing ? 'Нет данных о плече' :
           <>{leaders} · Входы и доборы · {calls.fills}</>}
       </Metric>
-    </a>
+    </div>
   </Tooltip>;
 }
 
@@ -33,50 +33,24 @@ function FeesMetric({ totals }) {
   </Metric>;
 }
 
-export function Metrics({ section, data, margin }) {
-  const { all, mirrored, other, closed, opened, cycles } = data;
+export function Metrics({ data }) {
+  const { all, mirrored, cycles } = data;
+  const margin = all.pumpMargin;
   const sourceCount = cycles.filter(c => c.status !== 'UNASSIGNED').length;
   return <div className="metrics">
-    {section === 'mirrors' ? <>
-      <Metric icon={ChartNoAxesCombined} title="Чистый PnL зеркал" value={<Amount value={mirrored.net} signed />}>
-        С учётом комиссий и фандинга
-      </Metric>
-      <Metric icon={CircleCheck} title="Закрытые позиции" value={<Amount value={closed.net} signed />}>
-        Закрыто · {closed.cycles}
-      </Metric>
-      <Metric icon={CircleDashed} title="Открытые позиции" value={<Amount value={opened.net} signed />}>
-        Открыто · {opened.cycles}
-      </Metric>
-      <Metric icon={Clock3} title="Средняя задержка"
-        value={<Amount value={data.latency == null ? null : data.latency / 1000} unit="с" digits={3} />}>
-        По ордерам полных зеркал
-      </Metric>
-    </> : section === 'other' ? <>
-      <Metric icon={ChartNoAxesCombined} title="Чистый PnL" value={<Amount value={other.net} signed />}>
-        С расхождениями и поздними выходами
-      </Metric>
-      <FeesMetric totals={other} />
-      <Metric icon={ArrowLeftRight} title="Оборот" value={<Amount value={other.volume} digits={2} min={2} />}>
-        Исполнений · {other.count}
-      </Metric>
-      <Metric icon={Unlink2} title="Без хеджа" value={cycles.filter(c => c.status === 'UNHEDGED').length}>
-        Частичных и спорных · {cycles.filter(c => ['PARTIAL', 'AMBIGUOUS'].includes(c.status)).length}
-        {' · Поздних · '}{cycles.filter(c => c.status === 'LATE').length}
-      </Metric>
-    </> : <>
-      <Metric icon={ChartNoAxesCombined} title="Чистый PnL" value={<Amount value={all.net} signed />}>
-        По зеркалам · <Amount value={mirrored.net} signed />
-      </Metric>
-      <FeesMetric totals={all} />
-      <Metric icon={ArrowLeftRight} title="Оборот Pump.fun" value={<Amount value={all.pumpVolume} digits={2} min={2} />}>
-        Обе стороны · <Amount value={all.volume} digits={2} min={2} />
-      </Metric>
-      <Metric icon={Link2} title="Зеркала в окне сверки"
-        value={<>{mirrored.cycles}<span className="of"> / {sourceCount}</span></>}>
-        {data.coverage == null ? 'Нет входов' : 'С учётом взаимозачёта · ' + number(data.coverage, 1) + '%'}
-      </Metric>
-    </>}
-    {section === 'overview' && data.calls ? <CallMarginCard calls={data.calls} /> :
+    <Metric icon={ChartNoAxesCombined} title="Торговый PnL" value={<Amount value={all.net} signed />}>
+      По зеркалам · <Amount value={mirrored.net} signed />
+    </Metric>
+    <FeesMetric totals={all} />
+    <Metric icon={ArrowLeftRight} title="Оборот Pump.fun" value={<Amount value={all.pumpVolume} digits={2} min={2} />}>
+      Обе стороны · <Amount value={all.volume} digits={2} min={2} />
+    </Metric>
+    <Metric icon={Link2} title="Зеркала в окне сверки"
+      value={<>{mirrored.cycles}<span className="of"> / {sourceCount}</span></>}>
+      {data.coverage == null ? 'Нет входов' : 'С учётом взаимозачёта · ' + number(data.coverage, 1) + '%'}
+    </Metric>
+
+    {data.calls ? <CallMarginCard calls={data.calls} /> :
       margin && <Tooltip title={'Оценка по цене исполнения и плечу счёта. Входы включают доборы. Оборот включает также выходы. ' +
       (margin.missing ? 'Нет плеча для части исполнений.' :
         'Исполнений до первых данных о плече — ' + margin.historical + '. Для них использовано первое известное плечо.')}>
@@ -121,11 +95,29 @@ export function Results({ totals, calls = false }) {
   </Paper>;
 }
 
-export function Costs({ costs: m, mirrors }) {
+function Rewards({ rewards }) {
+  return <div className="rewards">
+    <div className="reward-total">
+      <b>Награды за коллы</b>
+      <Amount value={rewards.totalUsd} signed unit="USD" digits={2} min={2} />
+    </div>
+    {rewards.rows.map(row => <div className="reward-line" key={[row.leader, row.coin, row.start].join('/')}>
+      <span title={stamp(row.start, true) + ' UTC'}>{row.leader} · {row.coin} · {stamp(row.start).slice(0, 5)}</span>
+      <span>{row.amountsUsd.map(v => number(v, 2, false, 2)).join(' + ')} USD</span>
+    </div>)}
+    <div className="reward-net">
+      <b>Итог с наградами</b>
+      <Amount value={rewards.netWithRewardsUsd} signed unit="USD" digits={2} min={2} />
+    </div>
+    <small>Награды внесены вручную. Для итога 1 USDC = 1 USD.</small>
+  </div>;
+}
+
+export function Costs({ costs: m, rewards }) {
   const share = +m.fees > 0 ? 100 * +m.pumpFees / +m.fees : null;
   const split = share !== null && share >= 0 && share <= 100;
   return <Paper className="panel costs" variant="outlined">
-    <PanelHead title={mirrors ? 'Стоимость зеркал' : 'Доходы и расходы'}><ReceiptText size={17} className="subtle" /></PanelHead>
+    <PanelHead title="Доходы и расходы"><ReceiptText size={17} className="subtle" /></PanelHead>
     <div className="fee-lines">
       <div><span>До затрат</span><Amount value={m.gross} signed /></div>
       <div><span><i className="swatch" />Комиссии Pump.fun</span><Amount value={m.pumpFees} /></div>
@@ -134,8 +126,9 @@ export function Costs({ costs: m, mirrors }) {
         <div className="fee-meter"><i style={{ width: share + '%' }} /></div>
       </Tooltip>}
       <div><span>Фандинг</span><Amount value={m.funding} signed digits={8} /></div>
-      <div className="fee-total"><b>Чистый PnL</b><Amount value={m.net} signed /></div>
+      <div className="fee-total"><b>Торговый PnL</b><Amount value={m.net} signed /></div>
       <div className="hint"><span>На 1 000 USDC оборота Pump.fun</span><Amount value={m.costPer1000} digits={3} /></div>
     </div>
+    {rewards && <Rewards rewards={rewards} />}
   </Paper>;
 }
