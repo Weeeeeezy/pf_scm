@@ -3,6 +3,9 @@ network = "mainnet"
 # Включая повторные попытки IOC. Совпадения по времени и объёму — оценка.
 match_seconds = 30
 refresh_seconds = 60
+# Начало учёта бриджа, газа и переводов в UTC.
+expenses_from = 2026-12-27T00:00:00Z
+deposits_from = 2026-12-27T00:00:00Z
 
 # Текущая группа. Внешний адрес unknown участвует только в сверке Tail Vol.
 [[call_groups]]
@@ -33,7 +36,19 @@ amounts_usd = [9]
 leader = "sema_main"
 coin = "PUMP"
 start = 2026-12-29T16:53:24.584Z
-amounts_usd = [209]
+amounts_usd = [209, 226]
+
+[[call_rewards]]
+leader = "sema_main"
+coin = "NEAR"
+start = 2026-12-31T10:20:51.507Z
+amounts_usd = [64.9]
+
+[[call_rewards]]
+leader = "sema_main"
+coin = "ZEC"
+start = 2026-12-31T12:50:00.588Z
+amounts_usd = [127]
 
 [hedge]
 name = "Hyper"
@@ -41,43 +56,55 @@ address = "0xAA0D40c49b9de8dd6923488Cb54896A7591CA2F6"
 
 [[sources]]
 name = "sema_main"
+exclude_from_deposits = true
+solana = "4qzWqCbAsy7FAtASqj2twkYrfqFiLSZuPrdaohR7czSL"
 address = "0x527C69c4aA38E2ADdAeB4000D7F5fe18bBDC771b"
 
 [[sources]]
 name = "nika_1"
+solana = "CSukzZbpLD7MBb6zgFNt49m9p7Lm6VoJTnMxUN391TgC"
 address = "0x4e03763390893dB82ce248dc680fC52c31161f8e"
 
 [[sources]]
 name = "raf_mobile"
+solana = "31ncStLA844ywEm1kxYPhkn5ugDotkd26v198ZWkKKAV"
 address = "0x5a66D3E82F5BbA0D161871d36904Dc30D31A404C"
 
 [[sources]]
 name = "sema_lobster_mob"
+solana = "DGGNhMgGs8qxxDn153V7RCuJWks1mg8yXM3UGocNzvr6"
 address = "0x696fCc91bc83e378433951DF563313ff0e6F3E26"
 
 [[sources]]
 name = "suren"
+solana = "3CQr12fPP4wK8GQ6NBzvi8BU3cpUPBoBVj3xMJNYX76y"
 address = "0xC648141c1496f7300B0EF4E4129D1158e502de08"
 
 [[sources]]
 name = "raf_safari"
+solana = "FYB6aiCc7epryF2JVQpcuLsoN2v6mURdKNF28pdyBUfi"
 address = "0xF0CD6dE01576bAe9b31C928890cFCEf3D540B99C"
 
 [[sources]]
 name = "sema_twink_old"
+solana = "3xgfHvmotPsh5b5CCUvwKyKSRjAHTUahYNhMYBJhiQYL"
 address = "0x087c594c4BD62fd175e2749ba8F42007706D49d0"
 
 [[sources]]
 name = "nika_2"
+solana = "HeTJK1rxCTpFDo6RhZfTkGw9fuDsYqeMKWpPHUC17AWe"
 address = "0xf833eaa2481dD437084805e6e84efaDe4FEd377E"
 
 [[sources]]
 name = "raph_chrome"
+solana = "8bBGX1z12aogrDh4BqpnfAGwbmbEmdLZxuM38mpP1KRQ"
 address = "0xF39D4589b52fAd026366e3aE5D8EE244D80Ce852"
 
 # Hyper и первые девять источников получают WebSocket. Этот счёт опрашивается через REST.
 [[sources]]
 name = "raf_anty"
+network_expenses = false
+exclude_from_deposits = true
 exclude_from_calls = true
 address = "0x4eA9b1823EC34E92E1A549A939fEF4b71FD8dD76"
 

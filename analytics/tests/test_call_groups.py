@@ -25,6 +25,45 @@ class CallGroupTests(SyncTestCase):
         with database.connect(self.path) as db:
             return calculator.report(database.load_book(db, cfg or self.cfg), **filters)
 
+    def test_active_call_margin_keeps_closed_followers_but_only_for_open_signals(self):
+        self.api.now = BASE + 23
+        fill = self.api.fill
+        fill("A", 10, 1)
+        fill("A1", 11, 5)
+        fill("A", 12, -1)  # No active caller until the next opening.
+        fill("A", 15, 2)
+        fill("A1", 16, 1)  # Only this addition belongs to the new call.
+        fill("A1", 17, -6)
+        fill("A2", 18, -1)
+        fill("A3", 19, 3)  # Opposite direction, then a full exit.
+        fill("A3", 20, -3)
+        fill("outside", 21, 5)
+        fill("B", 22, -1)
+        fill("A", 23, 1, coin="BTC")  # Open with no entries yet.
+        sync.sync(self.path, self.cfg, self.api)
+        report = self.report()
+        active = report["activeCallMargins"]
+        self.assertEqual(report["calls"]["margin"], 450)
+        self.assertEqual((active["margin"], active["fills"], active["estimatedCount"]), (200, 2, 2))
+        sol = active["byCoin"]["SOL"]
+        self.assertEqual(sol["leaders"], {"A": "long", "A2": "short"})
+        self.assertEqual(sol["margin"], 200)
+        self.assertEqual(active["byCoin"]["BTC"]["margin"], 0)
+        filtered = self.report(source="A1", coin="BTC", until=BASE + 12)
+        self.assertEqual(filtered["calls"]["fills"], 0)
+        self.assertEqual(filtered["activeCallMargins"], active)
+        _, added = sync.sync(self.path, self.cfg, self.api)
+        self.assertFalse(any(added.values()))
+        self.assertEqual(self.report()["activeCallMargins"], active)
+
+        self.api.now = BASE + 24
+        fill("A1", 24, 1, coin="BTC")  # Unknown leverage, so don't publish a partial sum.
+        sync.sync(self.path, self.cfg, self.api)
+        active = self.report()["activeCallMargins"]
+        self.assertIsNone(active["margin"])
+        self.assertIsNone(active["byCoin"]["BTC"]["margin"])
+        self.assertEqual(active["byCoin"]["SOL"]["margin"], 200)
+
     def accounts_toml(self):
         accounts = ""
         for w in self.cfg.wallets + self.cfg.observers:
@@ -107,6 +146,7 @@ until = 2026-12-29T16:53:24.584Z
         signals = {s["leader"]: s for s in calls["bySignal"]}
         self.assertEqual((signals["A2"]["end"], signals["A2"]["margin"]), (cutoff, 50))
         self.assertEqual(signals["A"]["margin"], 200)
+        self.assertEqual(report["activeCallMargins"]["margin"], 200)
         self.assertEqual({w["name"]: w["margin"] for w in signals["A"]["wallets"]},
                          {"A1": 50, "A2": 50, "A3": 100})
         self.assertNotIn("until", groups["A"])
@@ -153,6 +193,7 @@ until = 2026-12-29T16:53:24.584Z
         calls = report["calls"]
         self.assertIsNone(calls["leader"])
         self.assertIsNone(calls["comparison"])
+        self.assertIsNone(report["activeCallMargins"])
         self.assertEqual((calls["signals"], calls["positions"], calls["fills"], calls["margin"]),
                          (2, 2, 3, 250))
         self.assertCountEqual([(r["leader"], r["source"]) for r in calls["rows"]],

@@ -5,7 +5,7 @@ import logging
 import threading
 import time
 
-from . import collector
+from . import collector, deposits, expenses
 from .live import Monitor
 from .sync import refresh_events, sync
 
@@ -36,7 +36,13 @@ class Runtime:
             threading.Thread(target=self.worker, args=(api,), daemon=True),
             threading.Thread(target=self.monitor.backup, args=(api, self.stop), daemon=True),
             threading.Thread(target=self.monitor.poll_balances, args=(api, self.stop), daemon=True),
+            threading.Thread(target=self.monitor.risk.poll, args=(api, self.stop), daemon=True),
         ]
+        if self.monitor.solana.owners:
+            threads.append(threading.Thread(target=self.monitor.solana.poll, args=(api, self.stop), daemon=True))
+        if expenses.enabled(self.cfg) or deposits.enabled(self.cfg):
+            threads.append(threading.Thread(target=expenses.poll,
+                args=(self.path, self.cfg, api, self.stop, self.status), daemon=True))
         if self.stream:
             threads.append(threading.Thread(
                 target=collector.listen, args=(self.cfg, self.monitor, self.stop, self.status), daemon=True,

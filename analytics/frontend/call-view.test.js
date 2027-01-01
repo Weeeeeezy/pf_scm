@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { callView, leaderLabel } from './call-view.js';
+import { activeCallView, callView, leaderLabel } from './call-view.js';
 
 const current = { leader: 'one', margin: '215', opposite: { margin: '15' } };
 const archive = { leader: 'two', until: 100, margin: null };
@@ -54,4 +54,30 @@ test('a transferred follower contributes to two calls but counts once across cal
   assert.equal(view.activeCount, 1);
   assert.deepEqual(view.entries.get('new'), [calls.rows[0]]);
   assert.deepEqual(view.entries.get('archived'), [calls.rows[2]]);
+});
+
+test('active entries depend on the caller, not the remaining follower size or live margin', () => {
+  const active = { margin: '22666.35', byCoin: {
+    PUMP: { leaders: { one: 'long' }, margin: '22666.35', estimatedCount: 3 },
+    SOL: { leaders: { two: 'short' }, margin: '0' },
+  } };
+  const live = { fresh: true, rows: [
+    { coin: 'PUMP', legs: [{ wallet: 'one', size: '2', marginUsed: '19' }] },
+    { coin: 'SOL', legs: [{ wallet: 'two', size: '-1' }] },
+    { coin: 'BTC', legs: [{ wallet: 'other', size: '7' }] },
+  ] };
+  const view = activeCallView(active, live);
+  assert.equal(view.total, active);
+  assert.equal(view.byCoin.get('PUMP'), active.byCoin.PUMP);
+  assert.equal(view.byCoin.get('SOL').margin, '0');
+  assert.equal(view.byCoin.has('BTC'), false);
+  assert.equal(activeCallView(null, live).total, null);
+  assert.equal(activeCallView(active, { ...live, fresh: false }).byCoin.size, 0);
+  live.rows[0].legs[0].size = '-2';
+  const flipped = activeCallView(active, live);
+  assert.equal(flipped.total, null);
+  assert.equal(flipped.byCoin.has('PUMP'), false);
+  assert.equal(flipped.byCoin.has('SOL'), true);
+  live.rows.shift();
+  assert.equal(activeCallView(active, live).total, null);
 });

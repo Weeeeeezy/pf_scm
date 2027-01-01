@@ -22,10 +22,15 @@ function reportVersion(server, history) {
   const marks = !history && server.live?.fresh
     ? 'live/' + server.live.rows.map(row => row.coin + '=' + row.mark + '/' +
       row.legs.map(leg => leg.wallet + '=' + leg.size).join('/')).join(',') : '';
-  return server.asof && server.asof + '/' + marks;
+  return server.asof && server.asof + '/' + marks + '/' + (server.expenseRevision ?? 0);
 }
 
-export function requests({ server, filters, history, botStart, kind, page }) {
+export function requests({ server, filters, section = 'overview', botStart, kind, page }) {
+  // Deposits update with the network journals, independently of trade and price ticks.
+  if (section === 'accounts') {
+    return { reportUrl: '/api/report', historyUrl: null, invalid: false, version: reportVersion(server, true) };
+  }
+  const history = section === 'history';
   const invalid = filters.period === 'dates' && !!filters.first && !!filters.last && filters.first > filters.last;
   const query = params(filters, server.asof || 0, history);
   if (history) {
@@ -37,7 +42,7 @@ export function requests({ server, filters, history, botStart, kind, page }) {
   }
   return {
     invalid,
-    reportUrl: history ? '/api/report' : '/api/report?' + query,
+    reportUrl: history || !query.size ? '/api/report' : '/api/report?' + query,
     historyUrl: history ? '/api/history?' + query : null,
     version: reportVersion(server, history),
     historyVersion: kind === 'margins' && server.asof

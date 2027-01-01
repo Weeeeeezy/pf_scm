@@ -29,6 +29,14 @@ class PublicAPI:
     def universe(self):
         return [r["name"] for r in self._public(self.url, "meta")["universe"]]
 
+    def risk_metadata(self):
+        return self._public(self.url, "perpDexs"), self._public(self.url, "allPerpMetas")
+
+    def risk_state(self, address, dex):
+        if dex is None:
+            return self._public(self.url, "spotClearinghouseState", user=address)
+        return self._public(self.url, "clearinghouseState", user=address, dex=dex)
+
     def usdc_balance(self, address, mode=None):
         """Read just one source of collateral. The next poll handles transient errors."""
         if mode is None:
@@ -117,7 +125,10 @@ def listen(cfg, monitor, stop, status):
             with connect("wss://" + cfg.host + "/ws", ssl=tls, open_timeout=10,
                          close_timeout=1, max_size=8 << 20) as ws:
                 for wallet in subscribed:
-                    for kind in ("userFills", "userFundings", "clearinghouseState", "spotState"):
+                    kinds = ("userFills", "userFundings", "clearinghouseState", "spotState")
+                    if wallet.hedge:
+                        kinds += ("allDexsClearinghouseState",)
+                    for kind in kinds:
                         sub = {"type": kind, "user": wallet.address}
                         if kind == "clearinghouseState":
                             sub["dex"] = ""
@@ -135,12 +146,13 @@ def listen(cfg, monitor, stop, status):
                     except TimeoutError:
                         continue
                     if message.get("channel") == "error":
-                        if "spotstate" in str(message).lower():
-                            log.warning("Подписка spotState отклонена. Баланс доступен через REST.")
+                        if any(kind in str(message).lower() for kind in ("spotstate", "alldexsclearinghousestate")):
+                            log.warning("Дополнительная подписка отклонена. Использую REST.")
                             continue
                         raise ValueError("Подписка отклонена")
                     delay = 1
-                    if message.get("channel") in {"userFills", "userFundings", "clearinghouseState", "spotState"}:
+                    if message.get("channel") in {"userFills", "userFundings", "clearinghouseState",
+                                                  "spotState", "allDexsClearinghouseState"}:
                         monitor.event(message["channel"], message.get("data"))
         except Exception as exc:
             status["stream"] = "REST"

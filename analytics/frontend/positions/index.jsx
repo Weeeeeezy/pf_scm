@@ -70,7 +70,7 @@ function ContractGroup({ coin, totals, rows, inspect, initial }) {
   </section>;
 }
 
-export function Positions({ data, live }) {
+export function Positions({ data, live, notice }) {
   const [filter, setFilter] = useState('open');
   const [selected, setSelected] = useState(null);
   const { groups, active } = positionView(data, 'overview', filter, selected, live);
@@ -86,6 +86,7 @@ export function Positions({ data, live }) {
     {groups.length ? groups.map((group, i) => <ContractGroup key={filter + '/' + group.coin}
       {...group} initial={i === 0} inspect={setSelected} />) :
       <Empty>По выбранным условиям позиций нет</Empty>}
-    {active && <Details cycle={active} hedge={data.hedge} close={() => setSelected(null)} />}
+    {active && <Details cycle={active} hedge={data.hedge} close={() => setSelected(null)}
+      notice={notice} asof={data.asof} />}
   </Paper>;
 }

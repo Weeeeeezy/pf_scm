@@ -22,13 +22,32 @@ class LiveTests(SyncTestCase):
         self.assertEqual([(leg["leverage"], leg["mode"]) for leg in row["legs"]],
                          [(5, "cross"), (5, "isolated"), (1, "isolated"), (3, "isolated")])
         self.assertEqual(result["pumpMargin"], D("31.32"))
-        self.assertEqual(live.compare(CFG, data, False)["rows"][0]["status"], "STALE")
+        self.assertEqual(result["hedgeMargin"], D("10.44"))
+        self.assertEqual(result["totalMargin"], D("41.76"))
+        stale = live.compare(CFG, data, False)
+        self.assertEqual(stale["rows"][0]["status"], "STALE")
+        self.assertIsNone(stale["totalMargin"])
         data["A"] = (stamp - 20000, data["A"][1])
         self.assertFalse(live.compare(CFG, data, True)["fresh"])
         del data["A"]
-        row = live.compare(CFG, data, True)["rows"][0]
+        partial = live.compare(CFG, data, True)
+        self.assertIsNone(partial["totalMargin"])
+        row = partial["rows"][0]
         self.assertIsNone(row["exposure"])
         self.assertEqual(row["status"], "STALE")
+
+    def test_margin_counts_both_sides_and_one_shared_hedge_per_contract(self):
+        snapshots = {w.name: (BASE, {}) for w in CFG.wallets}
+        self.assertEqual(live.compare(CFG, snapshots, True)["totalMargin"], 0)
+        snapshots["A"][1]["SOL"] = dict(size="3", mark="60", marginUsed="36.123456")
+        snapshots["A1"][1]["SOL"] = dict(size="-1", mark="60", marginUsed="12")
+        snapshots["B"][1]["SOL"] = dict(size="-2", mark="60", marginUsed="12.000001")
+        snapshots["A"][1]["NEAR"] = dict(size="1", mark="3", marginUsed="0.3")
+        result = live.compare(CFG, snapshots, True)
+        self.assertEqual(result["totalMargin"], D("60.423457"))
+        snapshots["B"][1]["SOL"]["marginUsed"] = None
+        result = live.compare(CFG, snapshots, True)
+        self.assertIsNone(result["totalMargin"])
 
     def test_liquidation_uses_hedge_mark_and_adverse_direction(self):
         snapshots = {w.name: (BASE + 1, {}) for w in CFG.wallets}

@@ -86,7 +86,7 @@ export function Calls({ calls }) {
   const [selected, setSelected] = useState('');
   const { summary, leader, signals, entries, activeCount } = callView(calls, selected);
   const { pageRows, pager } = useRowPage(signals);
-  return <Paper variant="outlined" className="panel call-volumes" id="call-volumes" tabIndex={-1}>
+  return <Paper variant="outlined" className="panel call-volumes">
     <PanelHead title={title} count={signals.length}>
       {calls.groups.length > 1 && <ToggleButtonGroup exclusive size="small" aria-label="Коллер"
         value={leader} onChange={(_, name) => {

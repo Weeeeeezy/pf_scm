@@ -10,6 +10,8 @@ from . import database
 from .balance import compare, position_margin
 from .collector import WS_USER_LIMIT
 from .events import account_snapshot, event_id, spot_usdc
+from .risk_feed import RiskFeed
+from .solana_balances import SolanaBalances
 
 log = logging.getLogger("uvicorn.error")
 MAX_AGE = 12
@@ -55,6 +57,8 @@ class Monitor:
         self.seen, self.pending = {}, set()
         self.balances = {}
         self.modes = {}
+        self.risk = RiskFeed(cfg.wallets[0].address, MAX_AGE)
+        self.solana = SolanaBalances(cfg)
         self.receipts = {w.name: {} for w in cfg.wallets}
         self.retries = {}
         self.names = {w.address: w.name for w in cfg.wallets}
@@ -63,6 +67,9 @@ class Monitor:
             self.snapshots = database.saved_snapshots(db, cfg)
 
     def event(self, channel, data):
+        if channel == "allDexsClearinghouseState":
+            self.risk.perps(data)
+            return
         if channel == "spotState":
             self._spot_state(data)
             return
@@ -100,6 +107,8 @@ class Monitor:
         except (KeyError, AttributeError, TypeError, ValueError, InvalidOperation) as error:
             log.warning("Пропущен снимок spotState: %s", error)
             return
+        if name == self.cfg.hedge:
+            self.risk.spot(data["spotState"])
         with self.lock:
             mode, expires = self.modes.get(name, (None, 0))
             if mode == "unifiedAccount" and expires > monotonic():
@@ -157,11 +166,16 @@ class Monitor:
             snapshots = self.snapshots.copy()
             balances = self.balances.copy()
             revision = self.margin_revision
+            mode, expires = self.modes.get(self.cfg.hedge, (None, 0))
         result = compare(self.cfg, snapshots, self.wallets.keys() <= recent,
                          hedge_fresh=self.cfg.hedge in recent)
-        accounts = [_account(w, snapshots.get(w.name), w.name in recent, balances.get(w.name), now)
-                    for w in self.cfg.wallets]
-        return dict(result, marginRevision=revision, accounts=accounts)
+        accounts = []
+        for w in self.cfg.wallets:
+            row = _account(w, snapshots.get(w.name), w.name in recent, balances.get(w.name), now)
+            row.update(self.solana.current(w.solana, now))
+            accounts.append(row)
+        return dict(result, marginRevision=revision, accounts=accounts,
+                    hedgeRisk=self.risk.current(mode if expires > now else None, now))
 
     def poll_balances(self, api, stop):
         # Confirm the account mode on startup and periodically. Active unified

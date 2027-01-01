@@ -99,10 +99,10 @@ export function useRowPage(rows) {
   };
 }
 
-export function Pager({ count, page, setPage }) {
+export function Pager({ count, page, setPage, disabled = false }) {
   if (count <= PAGE_SIZE) return null;
   return <div className="pager">
-    <Pagination size="small" color="primary" page={page} count={Math.ceil(count / PAGE_SIZE)}
+    <Pagination size="small" color="primary" page={page} disabled={disabled} count={Math.ceil(count / PAGE_SIZE)}
       onChange={(_, value) => setPage(value)} />
   </div>;
 }

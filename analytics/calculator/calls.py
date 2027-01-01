@@ -169,6 +169,24 @@ def call_report(book, source=None, coin=None, since=None, until=None):
                 rows=rows, bySignal=signals, wallets=by_account(rows), **direction_totals(rows))
 
 
+def active_call_margins(calls):
+    """Keep the caller's full open window, even after a follower exits."""
+    if not calls:
+        return None
+    leaders = defaultdict(dict)
+    for signal in calls["bySignal"]:
+        if signal["end"] is None:
+            leaders[signal["coin"]][signal["leader"]] = signal["side"]
+    if not leaders:
+        return None
+    entries = [row for row in calls["rows"] if row["leaderEnd"] is None]
+    grouped = defaultdict(list)
+    for row in entries:
+        grouped[row["coin"]].append(row)
+    by_coin = {coin: dict(leaders=sides, **totals(grouped[coin])) for coin, sides in leaders.items()}
+    return dict(byCoin=by_coin, **totals(entries))
+
+
 def call_portfolio(book, calls, by_id):
     """Count each position once even if multiple increases match different windows.
 

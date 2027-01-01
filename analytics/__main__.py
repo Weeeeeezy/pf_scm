@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 
 from .config import DEFAULT_DB, ROOT, load_config
-from . import calculator, database
+from . import calculator, collector, database, deposits, expenses
 from .sync import sync
 
 
@@ -43,19 +43,26 @@ def main():
         return 0
     added = {}
     if args.command == "sync":
-        _, added = sync(path, cfg)
+        api = collector.PublicAPI(cfg)
+        synced, added = sync(path, cfg, api=api)
+        expenses.refresh(path, cfg, api, synced["asof"])
+        deposits.refresh(path, cfg, api, synced["asof"])
     with database.connect(path) as db:
         book = database.load_book(db, cfg)
     if not book:
         print("Нет данных. Выполни python -m analytics sync", file=sys.stderr)
         return 1
     r = calculator.report(book)
+    with database.connect(path) as db:
+        expenses.attach(db, cfg, r)
+        contributions = deposits.report(db, cfg, r["asof"])
     calls = r["calls"]
     if calls:
         calls = _call_summary(calls)
     print(database.encode(dict(utc=datetime.fromtimestamp(book["asof"]/1000, timezone.utc).isoformat(),
         added=added, records={k: len(book[k]) for k in ("fills", "funding", "orders", "cycles")},
-        calls=calls, rewards=r["rewards"],
+        calls=calls, rewards=r["rewards"], deposits=contributions,
+        expenses={k: v for k, v in r["expenses"].items() if k != "rows"} if "expenses" in r else None,
         **{k: r[k] for k in ("callPositions", "all", "mirrored", "closed", "opened", "other", "alerts")})))
     return 0
 

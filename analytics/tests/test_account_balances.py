@@ -65,6 +65,7 @@ class AccountBalances(SyncTestCase):
         self.assertEqual(api.usdc_balance.call_count, 4)
         self.assertEqual(rows["B"], dict(name="B", hedge=True, mode="unifiedAccount",
             balance=D(0), balanceFresh=True, balanceTime=12345000,
+            solanaAddress=None, solanaBalance=None, solanaTime=None, solanaFresh=False,
             positionsFresh=True, marginUsed=D("98.460001"), marginFresh=True, marginTime=BASE))
         self.assertEqual(rows["A"]["marginUsed"], 0)
         self.assertTrue(rows["A"]["marginFresh"])
@@ -206,6 +207,8 @@ class AccountBalances(SyncTestCase):
             collector.listen(cfg, monitor, stop, status)
         subscribed = [json.loads(c.args[0])["subscription"] for c in ws.send.call_args_list]
         self.assertEqual(status["stream"], "WebSocket + REST")
+        self.assertEqual([s["user"] for s in subscribed if s["type"] == "allDexsClearinghouseState"],
+                         [cfg.wallets[0].address])
         for kind in ("clearinghouseState", "spotState", "userFills", "userFundings"):
             self.assertEqual([s["user"] for s in subscribed if s["type"] == kind],
                              [w.address for w in cfg.wallets[:10]])
@@ -231,6 +234,8 @@ class AccountBalances(SyncTestCase):
         self.poll(api)
         user = CFG.wallets[0].address
         frames = iter([
+            dict(channel="error", data="subscription failed: allDexsClearinghouseState"),
+            dict(channel="allDexsClearinghouseState", data=None),
             dict(channel="error", data="subscription failed: spotState"),
             dict(channel="spotState", data=None),
             dict(channel="spotState", data=dict(user=user, spotState={"balances":[{"coin":"USDC", "total":"x"}]})),

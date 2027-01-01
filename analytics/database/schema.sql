@@ -69,3 +69,14 @@ CREATE TABLE IF NOT EXISTS mirror_matches(
 
 CREATE TABLE IF NOT EXISTS reports(
  scope TEXT PRIMARY KEY, time INTEGER NOT NULL, data TEXT NOT NULL);
+
+-- Network receipts have their own publication cycle and never advance trade cursors.
+CREATE TABLE IF NOT EXISTS expense_receipts(
+ network TEXT NOT NULL, chain TEXT NOT NULL, address TEXT NOT NULL,
+ tx TEXT NOT NULL, time INTEGER NOT NULL, data TEXT NOT NULL,
+ PRIMARY KEY(network,chain,address,tx)) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS expense_checks(
+ network TEXT NOT NULL, chain TEXT NOT NULL, address TEXT NOT NULL,
+ start INTEGER NOT NULL, through_ms INTEGER NOT NULL, warning TEXT,
+ PRIMARY KEY(network,chain,address)) WITHOUT ROWID;

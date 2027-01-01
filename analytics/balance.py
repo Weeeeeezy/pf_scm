@@ -6,10 +6,18 @@ from .events import ZERO, number
 MAX_SKEW_MS = 5000
 
 
+def _sum_margins(values):
+    total = ZERO
+    for value in values:
+        if value is None:
+            return None
+        total += number(value)
+    return total
+
+
 def position_margin(positions):
     """Only collateral for open positions, excluding holds for pending orders."""
-    used = [p.get("marginUsed") for p in positions.values()]
-    return None if None in used else sum(map(number, used), ZERO)
+    return _sum_margins(p.get("marginUsed") for p in positions.values())
 
 
 def _hedge_liquidation(hedge):
@@ -75,5 +83,6 @@ def compare(cfg, snapshots, fresh, *, hedge_fresh=False):
     valid = bool(fresh and complete and max(stamps) - min(stamps) <= MAX_SKEW_MS)
     rows = [_contract(coin, legs, valid, valid or hedge_fresh) for coin, legs in sorted(contracts.items())]
     return dict(asof=min(stamps, default=None), fresh=valid, complete=complete, rows=rows,
+                totalMargin=_sum_margins(margins.values()) if valid else None,
                 pumpMargin=margins[False] if complete else None,
                 hedgeMargin=margins[True] if complete else None)

@@ -6,7 +6,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import calculator, database
+from . import calculator, database, deposits, expenses
 from .calculator.history import KINDS, PAGE_SIZE, export_csv, history_page
 from .config import ROOT
 from .runtime import Runtime
@@ -60,6 +60,10 @@ def create_app(path, cfg, offline=False, stream=True):
                 if row["coin"] in book["marks"]:
                     book["marks"][row["coin"]] = row["mark"]
         data = calculator.report(book, source, coin, since, until)
+        if expenses.enabled(cfg) or deposits.enabled(cfg):
+            with database.connect(path) as db:
+                expenses.attach(db, cfg, data, source, coin, since, until)
+                data["deposits"] = deposits.report(db, cfg, data["asof"])
         if bot_start is not None:
             data["session"] = since_start(book, bot_start, positions)
         return json_response(data)

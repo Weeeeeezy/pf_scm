@@ -16,6 +16,9 @@ class Wallet:
     hedge: bool = False
     display_address: str = ""
     exclude_from_calls: bool = False
+    solana: str = ""
+    network_expenses: bool = True
+    exclude_from_deposits: bool = False
 
 
 @dataclass(frozen=True)
@@ -51,6 +54,8 @@ class Config:
     call_groups: tuple[CallGroup, ...] = ()
     call_history: tuple[ArchivedGroup, ...] = ()
     call_rewards: tuple[CallReward, ...] = ()
+    expenses_from: int | None = None
+    deposits_from: int | None = None
 
     def __post_init__(self):
         if self.call_history:
@@ -210,7 +215,11 @@ def _call_rewards(raw):
 
 def _wallet(row, role):
     fields = {"address", "name"}
-    allowed = fields | {"exclude_from_calls"} if role == "source" else fields
+    allowed = fields.copy()
+    if role != "observer":
+        allowed.update({"solana", "network_expenses", "exclude_from_deposits"})
+    if role == "source":
+        allowed.add("exclude_from_calls")
     if not isinstance(row, dict) or not fields <= row.keys() <= allowed:
         raise ValueError("Проверь поля счёта в config.toml. Обязательны name и address.")
     excluded = row.get("exclude_from_calls", False)
@@ -221,8 +230,18 @@ def _wallet(row, role):
         raise ValueError("Нужен публичный адрес 0x и 40 шестнадцатеричных цифр.")
     if not name or len(name) > 40 or not name.isprintable():
         raise ValueError("Некорректное имя счёта.")
-    return Wallet(name=name, address=addr, hedge=role == "hedge", display_address=row["address"],
-                  exclude_from_calls=excluded)
+    solana = row.get("solana", "")
+    enabled = row.get("network_expenses", True)
+    if not isinstance(enabled, bool):
+        raise ValueError("Для network_expenses укажи true или false.")
+    exclude_from_deposits = row.get("exclude_from_deposits", False)
+    if not isinstance(exclude_from_deposits, bool):
+        raise ValueError("Для exclude_from_deposits укажи true или false.")
+    if not isinstance(solana, str) or (solana and not re.fullmatch("[1-9A-HJ-NP-Za-km-z]{32,44}", solana)):
+        raise ValueError("Проверьте публичный адрес Solana.")
+    return Wallet(name=name, address=addr, hedge=role == "hedge", display_address=row["address"], solana=solana,
+                  exclude_from_calls=excluded, network_expenses=enabled,
+                  exclude_from_deposits=exclude_from_deposits)
 
 
 def _accounts(raw):
@@ -236,6 +255,9 @@ def _accounts(raw):
     wallets = (hedge, *(_wallet(row, "source") for row in sources))
     observers = tuple(_wallet(row, "observer") for row in external)
     accounts = wallets + observers
+    solana = [w.solana for w in wallets if w.solana]
+    if len(set(solana)) != len(solana):
+        raise ValueError("Укажите каждый адрес Solana только один раз.")
     if (len({w.address for w in accounts}) != len(accounts)
             or len({w.name.casefold() for w in accounts}) != len(accounts)):
         raise ValueError("Адреса и имена должны быть уникальными.")
@@ -260,6 +282,8 @@ def load_config(path=ROOT / "config.toml"):
     if observers and not (leader or groups):
         raise ValueError("Для сверки с внешними адресами укажите коллера.")
     return Config(network=raw["network"], wallets=wallets, match_seconds=match, refresh_seconds=refresh,
+                  expenses_from=_utc_ms(raw["expenses_from"], "expenses_from") if "expenses_from" in raw else None,
+                  deposits_from=_utc_ms(raw["deposits_from"], "deposits_from") if "deposits_from" in raw else None,
                   call_leader=leader, observers=observers, call_groups=groups,
                   call_history=_call_history(raw.get("call_history", [])),
                   call_rewards=_call_rewards(raw.get("call_rewards", [])))

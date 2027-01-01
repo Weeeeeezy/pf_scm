@@ -3,8 +3,7 @@ import { Download } from 'lucide-react';
 import { Account, Amount, Empty, GridTable, Pager, Quantity } from './parts.jsx';
 import { Fills, Side, Time } from './fills.jsx';
 import { leverageLabel } from './format.js';
-
-const journals = { fills: 'Исполнения', orders: 'Ордера', funding: 'Фандинг', margins: 'Маржа' };
+import { journals } from './snapshots.js';
 
 function Events({ rows, kind }) {
   if (kind === 'fills') return <Fills rows={rows} />;
@@ -38,16 +37,16 @@ function Events({ rows, kind }) {
   </GridTable>;
 }
 
-export function Ledger({ data, url, kind, setKind, page, setPage }) {
+export function Ledger({ data, url, kind, requestedKind, setKind, page, setPage, changed, disconnected }) {
   const { count, rows, amounts } = data;
   return <Paper variant="outlined" className="panel journal">
     <div className="journal-head">
-      <Tabs variant="scrollable" scrollButtons="auto" value={kind} aria-label="Вид истории" onChange={(_, key) => setKind(key)}>
+      <Tabs variant="scrollable" scrollButtons="auto" value={requestedKind} aria-label="Вид истории" onChange={(_, key) => setKind(key)}>
         {Object.entries(journals).map(([key, title]) => <Tab key={key} value={key} label={title} />)}
       </Tabs>
       <div><small>Записей · {count}</small>
         <Button size="small" variant="outlined" startIcon={<Download size={15} />}
-          href={url + '&export=true'} download>Скачать CSV</Button></div>
+          disabled={changed || disconnected} href={url + '&export=true'} download>Скачать CSV</Button></div>
     </div>
     {kind === 'margins' && <div className="ticker-note">
       Фактическая маржа всей позиции по снимкам биржи. Один и тот же остаток может наблюдаться несколько раз.
@@ -61,6 +60,6 @@ export function Ledger({ data, url, kind, setKind, page, setPage }) {
       <span>Суммарный фандинг <Amount value={amounts.funding} signed digits={8} /></span>
     </div>}
     {count ? <Events rows={rows} kind={kind} /> : <Empty>За выбранный период записей нет</Empty>}
-    <Pager count={count} page={page} setPage={setPage} />
+    <Pager count={count} page={page} setPage={setPage} disabled={changed} />
   </Paper>;
 }

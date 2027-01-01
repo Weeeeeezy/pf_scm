@@ -65,7 +65,7 @@ function Pairs({ cycle }) {
   </GridTable>;
 }
 
-export function Details({ cycle: c, hedge, close }) {
+export function Details({ cycle: c, hedge, close, notice, asof }) {
   const [view, setView] = useState(c.pairs.length ? 'pairs' : 'fills');
   const last = lastIncrease(c);
   const paired = view === 'pairs' && c.pairs.length > 0;
@@ -79,6 +79,7 @@ export function Details({ cycle: c, hedge, close }) {
       <PositionState cycle={c} detailed />
       <IconButton aria-label="Закрыть" onClick={close}><X size={20} /></IconButton>
     </div>
+    {notice && <div className="position-notice" role="status">{notice} · Журнал на {stamp(asof)} UTC</div>}
     <div className="detail-content">
       <div className="detail-period">
         <span>Вход · {stamp(c.start, true)} UTC</span>

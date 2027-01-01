@@ -2,7 +2,7 @@
 from decimal import Decimal as D
 
 from .accounting import compare_closed, margin, portfolio, summary, total, wallet_totals
-from .calls import call_portfolio, call_report
+from .calls import active_call_margins, call_portfolio, call_report
 from .history import KINDS, during, ledger
 from .positions import average_lag, contracts, detail, pnl_curve
 from .rewards import reward_report
@@ -38,6 +38,8 @@ def report(book, source=None, coin=None, since=None, until=None):
     details = [detail(c, book) for c in cycles]
     by_id = {c["id"]: c for c in details}
     calls = call_report(book, source, coin, since, until)
+    # The live panel always covers the full set of accounts and markets.
+    active_margins = active_call_margins(call_report(book) if narrowed or coin else calls)
     call_positions = call_portfolio(book, calls, by_id)
     overall = portfolio(cycles, book, by_id, bool(missing))
     alerts = report_alerts(book, details)
@@ -51,6 +53,7 @@ def report(book, source=None, coin=None, since=None, until=None):
         sources=[w["name"] for w in book["wallets"] if not w["hedge"]],
         coins=sorted({e["coin"] for kind in KINDS for e in book[kind]}),
         hedge=book["hedge"], marks=book["marks"], calls=calls, callPositions=call_positions,
+        activeCallMargins=active_margins,
         wallets=wallet_totals(book, cycles, source, missing), cycles=details[::-1],
         curve=pnl_curve(ended), mirrorCurve=pnl_curve(c for c in ended if c["status"] == "MATCHED"),
         all=overall, mirrored=portfolio(matched, book, by_id),
