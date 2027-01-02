@@ -1,0 +1,5 @@
+/config.local.toml
+*.db
+*.db-*
+*.sqlite*
+*.zip
